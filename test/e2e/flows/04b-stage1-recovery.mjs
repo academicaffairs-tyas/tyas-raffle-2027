@@ -16,7 +16,7 @@ export default function register(s, env) {
     stage = await open(env.browser, env.base, 'stage1.html', VIEWPORTS.laptop);
     await login(stage, env.admin);
     await s1Wait(stage, 'EMPTY');
-    assert.equal(await stage.locator('.s1-empty-title').textContent(), '還沒有第一階段的名單與獎項');
+    assert.equal(await stage.locator('.s1-empty-title').textContent(), 'Add the staff list and prizes');
     assert.equal(await stage.locator('.s1-empty a.cta').getAttribute('href'), 'admin.html');
     assert.equal(await stage.locator('#s1Cta').count(), 0);
   });
@@ -30,7 +30,7 @@ export default function register(s, env) {
     await dlg.locator('button[type=submit]').click();
     await dialogOk(admin, '確認匯入名單');
     await waitToast(admin, '已匯入：新增 3 位', 'ok');
-    await until(async () => (await stage.locator('.s1-empty-title').textContent().catch(() => '')) === '還沒有第一階段的獎項', '畫面改為提示缺獎項');
+    await until(async () => (await stage.locator('.s1-empty-title').textContent().catch(() => '')) === 'Add the Stage 1 prizes', '畫面改為提示缺獎項');
     await tab(admin, 's1');
     await admin.fill('#itemForm1 input[name=nameZh]', '禮盒');
     await admin.fill('#itemForm1 input[name=count]', '2');
@@ -38,9 +38,9 @@ export default function register(s, env) {
     await waitToast(admin, '已新增 2 個獎項。', 'ok');
     await s1Wait(stage, 'OPENING');
     const scr = await s1Read(stage);
-    assert.ok(scr.sublines.includes('3 位教職員，2 個獎項 / 3 staff, 2 prizes'));
+    assert.ok(scr.sublines.includes('3 staff, 2 prizes 3 位教職員，2 個獎項'));
     assert.equal(scr.mismatch, '獎項 2 個，待抽 3 人，數量不符', '抽獎畫面也要提醒數量不符');
-    assert.equal(scr.name, '由 董事長 開抽');
+    assert.equal(scr.name, '董事長');
   });
 
   s.test('輪到某人時待抽的獎項被刪光：按鈕停用並說明，補上獎項後可以繼續', async () => {

@@ -21,15 +21,15 @@ export function s1Read(page) {
     return {
       step: c.dataset.step,
       busy: c.dataset.busy === '1',
-      eyebrow: text('.eyebrow'),
+      eyebrow: text('.lead'),
       name: text('.bigname'),
       sponsor: text('.prize-card .sponsor'),
-      prizeZh: text('.prize-card .p-zh'),
-      prizeEn: text('.prize-card .p-en'),
+      prizeZh: c.querySelector('.prize-card') ? c.querySelector('.prize-card').dataset.zh : null,
+      prizeEn: c.querySelector('.prize-card') ? c.querySelector('.prize-card').dataset.en : null,
       pickedBy: text('#s1PickedBy'),
       sublines: [...c.querySelectorAll('.subline')].map((e) => e.textContent),
       hint: text('.s1-hint'),
-      cta: cta ? cta.querySelector('span').textContent : null,
+      cta: cta ? cta.dataset.zh : null,
       ctaDisabled: cta ? cta.disabled : null,
       proxyVisible: !!(proxy && proxy.isConnected && c.contains(proxy)),
       proxyChecked: !!(proxy && proxy.checked),
@@ -40,8 +40,8 @@ export function s1Read(page) {
         prize: it.querySelector('.z').textContent,
       })),
       testChip: !document.querySelector('#s1Test').hidden,
-      mismatch: document.querySelector('#s1Mismatch').hidden ? null : document.querySelector('#s1Mismatch').textContent,
-      conn: document.querySelector('.s1-conn').textContent,
+      mismatch: document.querySelector('#s1Mismatch').hidden ? null : document.querySelector('#s1Mismatch').title,
+      conn: document.querySelector('.s1-conn span[title]').title,
     };
   });
 }
@@ -65,9 +65,9 @@ export function s2Read(page) {
     };
     const foot = document.querySelector('.stage-foot');
     const base = {
-      stats: text('.s2-chip', foot),
+      stats: foot.querySelector('.s2-chip') ? foot.querySelector('.s2-chip').title : null,
       testChip: !!foot.querySelector('.warn-chip'),
-      conn: foot.textContent.includes('已連線'),
+      conn: foot.textContent.includes('Connected'),
       count: document.querySelector('.stage-side .count').textContent,
       side: [...document.querySelectorAll('.stage-side .side-item')].map((it) => ({
         name: it.querySelector('.n').childNodes[0] ? it.querySelector('.n').childNodes[0].textContent : '',
@@ -75,14 +75,14 @@ export function s2Read(page) {
         prize: it.querySelector('.z').textContent,
       })),
       sponsor: text('.prize-card .sponsor'),
-      prizeZh: text('.prize-card .p-zh'),
-      prizeEn: text('.prize-card .p-en'),
+      prizeZh: c.querySelector('.prize-card') ? c.querySelector('.prize-card').dataset.zh : null,
+      prizeEn: c.querySelector('.prize-card') ? c.querySelector('.prize-card').dataset.en : null,
     };
     if (c.classList.contains('s2-show')) {
       return {
         ...base,
         view: c.classList.contains('s2-anim') ? 'anim' : 'show',
-        eyebrow: text('.eyebrow'),
+        eyebrow: text('.lead'),
         winners: [...c.querySelectorAll('.winner')].map((w) => ({ name: text('.w-name', w), table: text('.w-table', w) })),
         rolling: c.querySelectorAll('.s2-slot').length,
       };
@@ -95,7 +95,7 @@ export function s2Read(page) {
       hasCard: !!c.querySelector('.prize-card'),
       eligible: text('.subline:not(.s2-why)'),
       why: text('.s2-why'),
-      cta: cta.querySelector('span').textContent,
+      cta: cta.querySelector('small').textContent,
       ctaDisabled: cta.disabled,
       stepper: c.querySelector('.stepper') ? {
         n: Number(text('.stepper b')),

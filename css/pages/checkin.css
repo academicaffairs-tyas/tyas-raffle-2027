@@ -1,34 +1,31 @@
 /* 報到頁專用樣式（自助報到 index.html 與報到桌 desk.html），補充 style.css 的 .ck-* */
 
-/* ---------- 自助報到（手機優先，最窄 360px） ---------- */
-.ck-title .zh:empty, .ck-title .en:empty { display: none; }
+/* ---------- 自助報到（手機優先，最窄 360px）：英文在前，中文在後 ---------- */
+.ck-title .zh:empty, .ck-title .en:empty, .ck-hint:empty, .ck-list:empty { display: none; }
 .ck-head { text-align: center; margin: 0 0 12px; }
-.ck-head .zh { font-size: 17px; font-weight: 800; color: var(--red-600); }
-.ck-head .en { font-size: 13px; color: var(--muted); margin-top: 2px; }
-.ck-en { display: block; font-size: .8em; font-weight: 600; opacity: .8; margin-top: 2px; }
+.ck-head .en { font-size: 19px; font-weight: 700; color: var(--paper); }
+.ck-head .zh { font-size: 14px; margin-top: 2px; }
+.ck-zh { display: block; font-size: .8em; font-weight: 500; margin-top: 2px; }
 .ck-search { color: var(--ink); background: #fff; -webkit-appearance: none; appearance: none; min-height: 54px; }
-.ck-search:focus { border-color: var(--gold-deep); outline: 3px solid #f0b42955; outline-offset: 1px; }
-.ck-hint { color: var(--muted); font-size: 14px; line-height: 1.55; margin: 12px 2px 0; text-align: center; }
-.ck-hint:empty { display: none; }
-.ck-list:empty { display: none; }
+.ck-search:focus { border-color: var(--paper); outline: 3px solid #F6C45388; outline-offset: 1px; }
+.ck-hint { color: #6A4A44; font-size: 15px; line-height: 1.5; margin: 12px 2px 0; text-align: center; }
 .ck-list { -webkit-overflow-scrolling: touch; }
 .ck-name { width: 100%; min-height: 56px; color: var(--ink); -webkit-tap-highlight-color: transparent; }
-.ck-name:active { background: #fff3d6; }
+.ck-name:active { background: #FFE9BE; }
 .ck-name > span { min-width: 0; overflow-wrap: anywhere; }
 .ck-name small { flex: none; text-align: right; }
-.ck-msg .zh { font-size: 20px; font-weight: 800; overflow-wrap: anywhere; }
-.ck-msg .en { font-size: 15px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
+.ck-msg .en { font-size: 21px; font-weight: 700; overflow-wrap: anywhere; text-wrap: balance; }
+.ck-msg .zh { font-size: 15px; margin-top: 8px; overflow-wrap: anywhere; }
 .ck-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
 .ck-actions.one { grid-template-columns: 1fr; }
-.ck-btn { min-height: 58px; font-size: 18px; border-radius: 14px; padding: 9px 12px; }
-.ck-btn small { display: block; font-size: 12px; font-weight: 600; opacity: .85; letter-spacing: .04em; margin-top: 2px; }
-.ck-result .who { overflow-wrap: anywhere; line-height: 1.25; }
-.ck-result .status { color: var(--ok); font-weight: 800; font-size: 18px; margin-top: 8px; }
-.ck-result .table { overflow-wrap: anywhere; margin-top: 4px; }
-.ck-result .table.long { font-size: 46px; line-height: 1.15; }
-.ck-result .party .ck-en { opacity: 1; }
-.ck-others { margin-top: 18px; padding-top: 12px; border-top: 1px dashed #e0d4b4; font-size: 14px; color: var(--muted); line-height: 1.6; }
-.ck-others b { color: var(--ink); }
+.ck-btn { min-height: 58px; font-size: 18px; border-radius: 14px; padding: 9px 12px; font-family: inherit; }
+body.checkin .ck-btn.primary { background: var(--foil); border-color: var(--foil); color: var(--seal); }
+.ck-btn small { display: block; font-size: 13px; font-weight: 500; margin-top: 2px; }
+.ck-result .who { overflow-wrap: anywhere; line-height: 1.2; }
+.ck-result .status { color: #17663A; font-weight: 700; font-size: 18px; margin-top: 8px; }
+.ck-result .table { overflow-wrap: anywhere; margin-top: 2px; }
+.ck-result .table.long { font-size: 50px; line-height: 1.15; }
+.ck-others { margin-top: 18px; padding-top: 12px; border-top: 2px dotted #E3B9A6; font-size: 15px; line-height: 1.6; }
 
 /* ---------- 報到桌（iPad 或筆電） ---------- */
 .desk-event { font-size: 13px; font-weight: 600; opacity: .85; margin-left: 10px; }

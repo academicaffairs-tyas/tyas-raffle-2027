@@ -110,7 +110,7 @@ export default function register(s, env) {
     assert.deepEqual([z.sponsor, z.nameZh, z.nameEn, z.amount, z.status], ['校友會', '特別獎', 'Special Prize', 500, 'pending']);
     await expectQueue(['特別獎', '音響', '腳踏車', '電視', '咖啡機']);
     const scr = await s2Read(stage);
-    assert.deepEqual([scr.sponsor, scr.prizeEn], ['贊助：校友會', 'Special Prize']);
+    assert.deepEqual([scr.sponsor, scr.prizeEn], ['From 校友會', 'Special Prize']);
   });
 
   s.test('編輯：名稱留空不會儲存', async () => {
@@ -144,7 +144,7 @@ export default function register(s, env) {
     await waitToast(admin, '已新增 3 包紅包（下一個就抽）。', 'ok');
     await expectQueue(['新台幣 $2,000', '新台幣 $2,000', '新台幣 $2,000', '音響', '腳踏車', '電視', '咖啡機']);
     await until(async () => (await s2Read(stage)).stepper !== null, '抽獎畫面出現一次抽出幾名');
-    assert.equal((await s2Read(stage)).note, '同款獎項還有 3 個 / 3 of this prize left');
+    assert.equal((await s2Read(stage)).note, '3 of this prize left 同款獎項還有 3 個');
     await stage.click('.stepper button[aria-label="增加一名"]');
     const scr = await s2Read(stage);
     assert.deepEqual(scr.stepper, { n: 2, minusDisabled: false, plusDisabled: true }, '只有 2 位可抽，最多一次抽 2 名');

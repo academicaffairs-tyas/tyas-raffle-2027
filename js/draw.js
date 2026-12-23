@@ -91,6 +91,21 @@ export function tableZh(t) {
   return !s || s.endsWith('桌') ? s : `${s} 桌`;
 }
 
+/** 桌號的英文說法。「主桌」是 Head table，其餘為 Table X。 */
+export function tableEn(t) {
+  const s = String(t ?? '').trim();
+  return !s ? '' : s === '主桌' ? 'Head table' : `Table ${s.replace(/\s*桌$/, '')}`;
+}
+
+/** 對外畫面以英文名稱為主；沒有英文名稱時才用中文當主要名稱。 */
+export function prizeMain(z) {
+  return z.nameEn || z.nameZh || '';
+}
+export function prizeSub(z) {
+  // 中英文相同（例如 Apple AirPods 4）時不必再寫一次。
+  return z.nameEn && z.nameZh !== z.nameEn ? z.nameZh || '' : '';
+}
+
 /** 現金獎的中英文名稱。 */
 export function cashNames(amount) {
   return { nameZh: '新台幣 ' + money(amount), nameEn: 'Cash ' + money(amount) };

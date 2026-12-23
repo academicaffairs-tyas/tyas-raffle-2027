@@ -3,8 +3,8 @@
 import {
   watchPublic, watchState, watchPeople, watchPrizes, watchCheckins, watchConnection, s2Draw, s2Void, s2Undo,
 } from '../store.js';
-import { h, confirmBox, run, toast, requireAdmin, roll, sound, confetti, fitText, watchError } from '../ui.js';
-import { s2Pool, pendingQueue, drawnList, batchMax, prizeKey, tableZh } from '../draw.js';
+import { h, confirmBox, run, toast, requireAdmin, roll, sound, confetti, fitText, watchError, bi, ensureFonts, stageScene } from '../ui.js';
+import { s2Pool, pendingQueue, drawnList, batchMax, prizeKey, tableZh, tableEn, prizeMain, prizeSub } from '../draw.js';
 
 const NBSP = '\u00a0';
 
@@ -57,28 +57,26 @@ function mount(el) {
   return true;
 }
 
-function zhEn(zh, en) {
-  return [h('b', null, zh), ' / ' + en];
-}
+const sponsorText = (x) => (x ? `From ${x}` : '');
 
 // ---------- 外框 ----------
 
 function buildShell() {
   H.tZh = h('div', { class: 't-zh' });
   H.tEn = h('div', { class: 't-en' });
-  H.mark = h('div', { class: 'watermark', 'aria-hidden': 'true' });
+  H.scene = stageScene();
 
-  L.el = h('div', { class: 'stage-center' }, h('div', { class: 'subline' }, '載入中… / Loading'));
+  L.el = h('div', { class: 'stage-center' }, h('div', { class: 'lead' }, bi('Loading', '載入中')));
   H.center = L.el;
   buildReady();
 
   H.dot = h('span', { class: 'dot' });
-  H.conn = h('span', null, '連線中');
-  H.undo = h('button', { type: 'button', class: 'btn small', onclick: (e) => onUndo(e.currentTarget) }, '復原上一筆');
-  H.full = h('button', { type: 'button', class: 'btn small', onclick: toggleFull }, '全螢幕');
-  H.admin = h('a', { class: 'btn small', href: 'admin.html', target: '_blank', rel: 'noopener' }, '後台');
+  H.conn = h('span', null, 'Connecting');
+  H.undo = h('button', { type: 'button', class: 'btn small', onclick: (e) => onUndo(e.currentTarget) }, bi('Undo', '復原上一筆'));
+  H.full = h('button', { type: 'button', class: 'btn small', onclick: toggleFull }, bi('Full screen', '全螢幕'));
+  H.admin = h('a', { class: 'btn small', href: 'admin.html', target: '_blank', rel: 'noopener' }, bi('Admin', '後台'));
   H.spacer = h('span', { class: 'spacer' });
-  H.test = h('span', { class: 'warn-chip' }, '測試模式');
+  H.test = h('span', { class: 'warn-chip' }, 'Test mode 測試模式');
   H.stats = h('span', { class: 's2-chip' });
   H.foot = h('footer', { class: 'stage-foot' });
 
@@ -88,11 +86,11 @@ function buildShell() {
   document.getElementById('app').replaceChildren(
     h('div', { class: 'stage-wrap' },
       h('main', { class: 'stage-main' },
-        h('header', { class: 'stage-head' }, H.tZh, H.tEn),
-        H.mark, H.center, H.foot),
+        H.scene.el, h('header', { class: 'stage-head' }, H.tEn, H.tZh),
+        H.center, H.foot),
       h('aside', { class: 'stage-side' },
         h('div', { class: 'side-head' },
-          h('span', null, '得獎名單 ', h('span', { class: 's2-en' }, 'Winners')), H.count),
+          h('span', null, bi('Winners', '得獎名單')), H.count),
         H.list)));
   renderFoot(null);
 }
@@ -102,19 +100,20 @@ function renderHead() {
   if (!pub) return;
   H.tZh.textContent = pub.titleZh || '';
   H.tEn.textContent = pub.titleEn || '';
-  H.mark.textContent = pub.theme || '';
+  H.scene.theme(pub.theme || '');
 }
 
 function updateConn() {
   const on = navigator.onLine && connected && loaded();
   H.dot.classList.toggle('on', on);
-  H.conn.textContent = on ? '已連線' : !navigator.onLine ? '離線' : loaded() ? '連線中斷，重新連線中' : '連線中';
+  const [en, zh] = on ? ['Connected', '已連線'] : !navigator.onLine ? ['Offline', '離線'] : loaded() ? ['Reconnecting', '連線中斷，重新連線中'] : ['Connecting', '連線中'];
+  H.conn.textContent = en;
+  H.conn.title = zh;
 }
 
 function renderFoot(d) {
-  H.stats.textContent = d
-    ? `已報到 ${d.attended} 位，可抽 ${d.pool.length} 位，待抽獎項 ${d.queue.length} 個`
-    : '';
+  H.stats.textContent = d ? `${d.attended} checked in, ${d.pool.length} in the draw, ${d.queue.length} ${d.queue.length === 1 ? 'prize' : 'prizes'} to go` : '';
+  H.stats.title = d ? `已報到 ${d.attended} 位，可抽 ${d.pool.length} 位，待抽獎項 ${d.queue.length} 個` : '';
   setKids(H.foot, [
     H.dot, H.conn, H.undo, H.full, H.admin, H.spacer,
     data.state && data.state.testMode ? H.test : null,
@@ -127,16 +126,16 @@ function renderSide(d) {
   const total = d.prizes.filter((z) => z.status !== 'hold').length;
   H.count.textContent = `${drawn.length} / ${total}`;
   // 名單沒變就不重建，操作人員捲動查看時不會被彈回頂端。
-  const sig = JSON.stringify(drawn.map((z) => [z.id, z.winnerId, z.winnerName, z.winnerTable, z.sponsor, z.nameZh]));
+  const sig = JSON.stringify(drawn.map((z) => [z.id, z.winnerId, z.winnerName, z.winnerTable, z.sponsor, z.nameZh, z.nameEn]));
   if (sig === sideSig) return;
   sideSig = sig;
   if (!drawn.length) {
-    H.list.replaceChildren(h('div', { class: 'side-empty' }, '尚未抽出', h('br'), 'No winners yet'));
+    H.list.replaceChildren(h('div', { class: 'side-empty' }, 'The first winner will appear here.', h('div', { class: 'zh', lang: 'zh-Hant' }, '尚未抽出')));
     return;
   }
   H.list.replaceChildren(...drawn.map((z) => h('div', { class: 'side-item' },
-    h('div', { class: 'n' }, z.winnerName || '', z.winnerTable ? h('span', { class: 'tag' }, tableZh(z.winnerTable)) : null),
-    h('div', { class: 'z' }, (z.sponsor ? z.sponsor + '｜' : '') + (z.nameZh || '')))));
+    h('div', { class: 'n' }, z.winnerName || '', z.winnerTable ? h('span', { class: 'tag', title: tableZh(z.winnerTable) }, tableEn(z.winnerTable)) : null),
+    h('div', { class: 'z' }, [prizeMain(z), z.sponsor].filter(Boolean).join(', ')))));
   H.list.scrollTop = 0;
 }
 
@@ -144,31 +143,35 @@ function renderSide(d) {
 
 function prizeCard(compact) {
   const sponsor = h('div', { class: 'sponsor' });
-  const zh = h('div', { class: 'p-zh' });
-  const en = h('div', { class: 'p-en' });
-  const el = h('div', { class: 'prize-card' + (compact ? ' compact' : '') }, sponsor, zh, en);
+  const main = h('div', { class: 'p-main' });
+  const sub = h('div', { class: 'p-sub zh', lang: 'zh-Hant' });
+  const el = h('div', { class: 'prize-card' + (compact ? ' compact' : '') }, sponsor, main, sub);
   const set = (z) => {
-    sponsor.textContent = z.sponsor ? `贊助：${z.sponsor}` : '';
-    zh.textContent = z.nameZh || '';
-    en.textContent = z.nameEn || '';
+    sponsor.textContent = sponsorText(z.sponsor);
+    main.textContent = prizeMain(z);
+    const w = estWidth(prizeMain(z));
+    main.classList.toggle('long', !compact && w > 12 && w <= 26);
+    main.classList.toggle('xlong', !compact && w > 26);
+    sub.textContent = prizeSub(z);
+    el.dataset.zh = z.nameZh || '';
+    el.dataset.en = z.nameEn || '';
   };
   return { el, set };
 }
 
 function buildReady() {
-  R.eyebrow = h('div', { class: 'eyebrow' }, zhEn('目前獎項', 'Current prize'));
+  R.eyebrow = h('div', { class: 'lead' }, bi('Now drawing', '目前獎項'));
   R.card = prizeCard(false);
   R.count = h('div', { class: 'subline' });
   R.minus = h('button', { type: 'button', 'aria-label': '減少一名', onclick: () => step(-1) }, '−');
   R.plus = h('button', { type: 'button', 'aria-label': '增加一名', onclick: () => step(1) }, '+');
   R.num = h('b');
-  R.stepEn = h('span', { class: 's2-en' });
   R.stepper = h('div', { class: 'stepper' },
-    h('span', null, '一次抽出'), R.minus, R.num, R.plus, h('span', null, '名'), R.stepEn);
+    h('span', null, 'Draw'), R.minus, R.num, R.plus, h('span', null, bi('at once', '一次抽出幾名')));
   R.note = h('div', { class: 's2-note' });
-  R.ctaZh = h('span');
-  R.ctaEn = h('small');
-  R.cta = h('button', { type: 'button', class: 'cta', onclick: onDraw }, R.ctaZh, R.ctaEn);
+  R.ctaEn = h('span');
+  R.ctaZh = h('small', { class: 'zh', lang: 'zh-Hant' });
+  R.cta = h('button', { type: 'button', class: 'cta', onclick: onDraw }, R.ctaEn, R.ctaZh);
   R.why = h('div', { class: 'subline s2-why' });
   R.el = h('div', { class: 'stage-center' });
 }
@@ -189,21 +192,21 @@ function renderReady(d) {
   const maxN = Math.max(1, Math.min(d.maxBatch, d.pool.length));
   const multi = !!front && d.maxBatch > 1;
   const offline = !navigator.onLine;
-  const why = !front ? '目前沒有待抽獎項 / No prize in queue'
-    : !d.pool.length ? '沒有可抽的人 / No one eligible'
-      : offline ? '網路離線，暫時不能抽獎 / Offline' : '';
+  const why = !front ? ['No prizes waiting. Add one on the admin page.', '目前沒有待抽獎項']
+    : !d.pool.length ? ['No one left in the draw.', '沒有可抽的人']
+      : offline ? ['Offline. Drawing is paused.', '網路離線，暫時不能抽獎'] : null;
 
   if (front) R.card.set(front);
-  R.count.textContent = `可抽人數 ${d.pool.length} 位 / ${d.pool.length} eligible`;
+  R.count.replaceChildren(...bi(`${d.pool.length} ${d.pool.length === 1 ? 'person' : 'people'} in the draw`, `可抽人數 ${d.pool.length} 位`));
   R.num.textContent = String(n);
-  R.stepEn.textContent = `/ Draw ${n} at once`;
   R.minus.disabled = n <= 1;
   R.plus.disabled = n >= maxN;
-  R.note.textContent = `同款獎項還有 ${d.maxBatch} 個 / ${d.maxBatch} of this prize left`;
+  R.note.replaceChildren(...bi(`${d.maxBatch} of this prize left`, `同款獎項還有 ${d.maxBatch} 個`));
   R.ctaZh.textContent = n > 1 ? `抽出 ${n} 名` : '抽獎';
-  R.ctaEn.textContent = n > 1 ? `Draw ${n}` : 'DRAW';
+  R.ctaEn.textContent = n > 1 ? `Draw ${n} winners` : 'Draw a winner';
   R.cta.disabled = !!why || performance.now() < armAt;
-  R.why.textContent = why;
+  R.why.replaceChildren(...(why ? bi(...why) : []));
+  H.scene.mode('one');
 
   setKids(R.el, [
     front ? R.eyebrow : null,
@@ -231,19 +234,19 @@ function buildShow(items, waiting) {
     const name = h('div', { class: waiting ? 's2-rollname' : 'w-name' }, waiting ? NBSP : it.name);
     const el = h('div', { class: waiting ? 's2-slot' : 'winner' },
       single ? h('div', { class: 's2-namebox' }, name) : name,
-      it.table ? h('div', { class: 'w-table' }, `${tableZh(it.table)} / Table ${it.table}`) : null,
-      h('button', { type: 'button', class: 'btn small', onclick: (e) => onVoid(it, e.currentTarget) }, '不在場，重抽'));
+      it.table ? h('div', { class: 'w-table' }, bi(tableEn(it.table), tableZh(it.table))) : null,
+      h('button', { type: 'button', class: 'btn small', onclick: (e) => onVoid(it, e.currentTarget) }, 'Not here, redraw 不在場，重抽'));
     return { it, el, name };
   });
   const el = h('div', { class: 'stage-center s2-show' + (waiting ? ' s2-anim' : '') },
-    h('div', { class: 'eyebrow' }, waiting ? zhEn('抽獎中', 'Drawing') : zhEn('恭喜得獎', 'Congratulations')),
+    h('div', { class: 'lead' }, waiting ? bi('Drawing', '抽獎中') : bi('Congratulations', '恭喜得獎')),
     card.el,
     h('div', {
       class: 'winners ' + (single ? 'single' : 'many') + (items.length > 8 ? ' dense' : ''),
       style: single ? null : `--cols: ${colsFor(items.length)}`,
     }, slots.map((s) => s.el)),
     h('div', { class: 'cta-row' },
-      h('button', { type: 'button', class: 'cta secondary', onclick: onNext }, h('span', null, '下一個'), h('small', null, 'Next'))));
+      h('button', { type: 'button', class: 'cta secondary', onclick: onNext }, h('span', null, 'Next prize'), h('small', { class: 'zh' }, '下一個'))));
   return { el, slots, single };
 }
 
@@ -333,6 +336,7 @@ function renderShow() {
     showSig = sig;
     rebuilt = true;
   }
+  H.scene.mode(S.single ? 'one' : 'none');
   if (mount(S.el) || rebuilt) fitShown();
 }
 
@@ -400,6 +404,7 @@ function reveal(slot) {
 /** 結果已經寫入資料庫，這裡只負責呈現。 */
 async function animate(items, names) {
   const A = buildShow(items, true);
+  H.scene.mode(A.single ? 'one' : 'none');
   mount(A.el);
   if (A.single) {
     const s = A.slots[0];
@@ -439,7 +444,7 @@ async function onDraw() {
   if (!batch.length || d.pool.length < batch.length) return;
   busy = true;
   sound.tick(); // 在按下的當下啟動音效（Safari 需要使用者手勢）
-  R.ctaZh.textContent = '抽獎中…';
+  R.ctaZh.textContent = '抽獎中';
   R.ctaEn.textContent = 'Drawing';
   const results = await run(R.cta, () => s2Draw(batch, d.pool));
   if (!results || !results.length) {
@@ -474,6 +479,7 @@ async function onDraw() {
   render();
   confetti();
   sound.win();
+  H.scene.hop();
 }
 
 function onNext() {
@@ -485,9 +491,9 @@ function onNext() {
 async function onVoid(it, btn) {
   if (busy) return;
   const ok = await confirmBox(
-    `${it.name} 不在場？`,
-    `這一筆會作廢：${it.name} 標記為離場（後台可以改回），「${it.prize.nameZh || ''}」回到待抽，可以再抽一次。`,
-    '作廢並重抽', true);
+    `Is ${it.name} not here? 不在場`,
+    `This win is cancelled and the prize goes back into the draw. ${it.name} will not be drawn again unless you undo this on the admin page.\n\n這一筆會作廢：${it.name} 標記為離場（後台可以改回），「${it.prize.nameZh || ''}」回到待抽，可以再抽一次。`,
+    'Cancel this win 作廢並重抽', true, 'Go back 返回');
   if (!ok || busy) return;
   // 對話框開著的期間，這個獎可能已被別台裝置作廢後重抽給別人；確認仍是同一位才送出。
   const z = (data.prizes || []).find((x) => x.id === it.prizeId);
@@ -521,9 +527,9 @@ async function onUndo(btn) {
     return z && z.status === 'drawn' && z.winnerId === x.winnerId ? `${z.winnerName}（${z.nameZh || ''}）` : null;
   }).filter(Boolean);
   const body = lines.length
-    ? `將取消最近一次抽獎的結果：\n${lines.join('\n')}\n\n得獎者會回到可抽名單，獎項回到待抽。`
+    ? `The winners go back into the draw and the prizes return to the queue.\n\n將取消最近一次抽獎的結果：\n${lines.join('\n')}\n\n得獎者會回到可抽名單，獎項回到待抽。`
     : '最近一次抽獎的結果已經全部作廢，復原後名單與獎項不會有變動。';
-  const ok = await confirmBox('復原上一筆抽獎？', body, '復原', true);
+  const ok = await confirmBox('Undo the last draw? 復原上一筆抽獎？', body, 'Undo 復原', true, 'Cancel 取消');
   if (!ok || busy) return;
   // 復原進行中不接受抽獎，否則新抽的那一筆可能先成立而被一起撤銷。
   busy = true;
@@ -531,7 +537,7 @@ async function onUndo(btn) {
   busy = false;
   if (done) {
     leaveShow();
-    toast('已復原上一筆抽獎', 'ok');
+    toast('Undone. 已復原上一筆抽獎', 'ok');
   }
   render();
 }
@@ -553,7 +559,8 @@ async function toggleFull() {
 }
 
 function onFullChange() {
-  H.full.textContent = document.fullscreenElement || document.webkitFullscreenElement ? '離開全螢幕' : '全螢幕';
+  const on = document.fullscreenElement || document.webkitFullscreenElement;
+  H.full.replaceChildren(...(on ? bi('Exit full screen', '離開全螢幕') : bi('Full screen', '全螢幕')));
 }
 
 // ---------- 啟動 ----------
@@ -562,6 +569,10 @@ function start() {
   buildShell();
   const on = (key) => (value) => {
     data[key] = value;
+    if (loaded()) {
+      ensureFonts([data.pub.titleEn, data.pub.titleZh, ...data.people.map((p) => p.name), ...data.prizes.flatMap((z) => [z.nameEn, z.nameZh])].map((x) => x || ''))
+        .then((fresh) => { if (fresh && !busy) fitShown(); });
+    }
     if (key === 'prizes' && busy && shown.length) syncShown(value);
     render();
   };

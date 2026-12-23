@@ -1,7 +1,7 @@
 // 匯入計畫（預覽與實際寫入共用的純邏輯）的單元測試。
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseTable, mapPeopleRows, planPeopleImport, mapPrizeRows, planPrizeImport, tableZh } from '../../js/draw.js';
+import { parseTable, mapPeopleRows, planPeopleImport, mapPrizeRows, planPrizeImport, tableZh, tableEn, prizeSub } from '../../js/draw.js';
 
 const person = (id, name, extra) => ({
   id, name, category: '教職員', s1: true, s2: true, party: true, table: 'A', adults: 2, kids: 1, s1PrizeId: null, s2PrizeId: null, ...extra,
@@ -13,6 +13,13 @@ const plan = (existing, text, locked) => {
 
 it('tableZh：主桌不重複加「桌」字', () => {
   assert.deepEqual(['A', '3', '主桌', '', null].map(tableZh), ['A 桌', '3 桌', '主桌', '', '']);
+});
+
+it('英文為主的顯示：桌號與獎項副標', () => {
+  assert.deepEqual(['A', '主桌', '3 桌', ''].map(tableEn), ['Table A', 'Head table', 'Table 3', '']);
+  assert.equal(prizeSub({ nameEn: 'iPad', nameZh: 'iPad' }), '');
+  assert.equal(prizeSub({ nameEn: 'Oven', nameZh: '烤箱' }), '烤箱');
+  assert.equal(prizeSub({ nameZh: '烤箱' }), '');
 });
 
 describe('planPeopleImport', () => {

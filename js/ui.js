@@ -299,7 +299,55 @@ export function roll(el, names, finalText, ms = 2600) {
   });
 }
 
-/** 簡單的彩帶效果。 */
+/** 英文為主、中文為輔的一段文字。 */
+export function bi(en, zh) {
+  return [en, ' ', h('span', { class: 'zh', lang: 'zh-Hant' }, zh)];
+}
+
+/**
+ * 先載入畫面會用到的字（中文字體是依字分檔的），滾動姓名時才不會一直換字體。
+ * 同一組字只載一次；載不到時照用系統字體，不影響操作。
+ */
+let fontSig = '';
+export async function ensureFonts(texts) {
+  const chars = [...new Set(texts.join(''))].sort().join('');
+  if (!chars || chars === fontSig || !document.fonts) return false;
+  fontSig = chars;
+  await Promise.all(["400 40px 'Caprasimo'", "400 40px 'Noto Serif TC'", "600 20px 'Figtree'"].map((f) => document.fonts.load(f, chars).catch(() => null)));
+  return true;
+}
+
+const GOAT = ['🐐', '🐏', '🐑'];
+
+/**
+ * 舞台背景：太陽、祥雲、三隻羊（三陽開泰）。
+ * mode：'trio' 三隻都在、'one' 只留一隻、'none' 讓出空間。主題圖示不是羊時（之後的年份）改放該圖示。
+ */
+export function stageScene() {
+  const ram = (n) => h('div', { class: 'ram r' + n }, h('img', { src: 'assets/ram.svg', alt: '' }));
+  const rams = [ram(1), ram(2), ram(3)];
+  const mark = h('div', { class: 'watermark' });
+  const el = h('div', { class: 'scene', 'aria-hidden': 'true', dataset: { mode: 'one' } }, h('div', { class: 'sun' }), h('div', { class: 'ground' }), rams, mark);
+  let timer = 0;
+  return {
+    el,
+    mode(m) { if (el.dataset.mode !== m) el.dataset.mode = m; },
+    theme(t) {
+      const goat = !t || GOAT.includes(t.replace(/\uFE0F/g, ''));
+      rams.forEach((r) => { r.hidden = !goat; });
+      mark.textContent = goat ? '' : t;
+    },
+    hop() {
+      clearTimeout(timer);
+      el.classList.remove('hop');
+      void el.offsetWidth; // 重新觸發動畫
+      el.classList.add('hop');
+      timer = setTimeout(() => el.classList.remove('hop'), 2200);
+    },
+  };
+}
+
+/** 揭曉時灑落的金幣與桃花瓣。 */
 export function confetti(ms = 3500) {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const c = h('canvas', { class: 'confetti' });
@@ -307,24 +355,28 @@ export function confetti(ms = 3500) {
   const g = c.getContext('2d');
   const W = (c.width = innerWidth);
   const H = (c.height = innerHeight);
-  const colors = ['#ffd75e', '#ff6b5e', '#fff3c4', '#ffb347', '#ffffff'];
-  const bits = Array.from({ length: 140 }, () => ({
-    x: Math.random() * W, y: -20 - Math.random() * H * 0.5, r: 4 + Math.random() * 6,
-    vx: -2 + Math.random() * 4, vy: 3 + Math.random() * 5, a: Math.random() * 6.28, va: -0.2 + Math.random() * 0.4,
-    color: colors[Math.floor(Math.random() * colors.length)],
+  const bits = Array.from({ length: 90 }, (_, i) => ({
+    coin: i % 3 === 0, x: Math.random() * W, y: -20 - Math.random() * H * 0.6, r: H * (0.009 + Math.random() * 0.009),
+    vx: -1.2 + Math.random() * 2.4, vy: H * (0.004 + Math.random() * 0.005), a: Math.random() * 6.28, va: -0.07 + Math.random() * 0.14,
+    color: ['#F59E8B', '#FBC9BC', '#FFF6E6'][i % 3 === 1 ? 0 : 1 + (i % 2)],
   }));
   const startAt = performance.now();
   (function frame() {
     const t = performance.now() - startAt;
     g.clearRect(0, 0, W, H);
+    g.globalAlpha = Math.max(0, Math.min(1, (ms - t) / 900));
     for (const b of bits) {
-      b.x += b.vx; b.y += b.vy; b.a += b.va;
+      b.x += b.vx + Math.sin(b.a) * 0.8; b.y += b.vy; b.a += b.va;
       g.save();
       g.translate(b.x, b.y);
-      g.rotate(b.a);
-      g.globalAlpha = Math.max(0, 1 - t / ms);
-      g.fillStyle = b.color;
-      g.fillRect(-b.r, -b.r / 2, b.r * 2, b.r);
+      if (b.coin) { // 方孔錢，翻轉時變扁
+        g.scale(Math.max(0.15, Math.abs(Math.cos(b.a * 2))), 1);
+        g.fillStyle = '#F6C453'; g.beginPath(); g.arc(0, 0, b.r * 1.25, 0, 6.29); g.fill();
+        g.fillStyle = '#8E0F16'; g.fillRect(-b.r * 0.36, -b.r * 0.36, b.r * 0.72, b.r * 0.72);
+      } else {
+        g.rotate(b.a);
+        g.fillStyle = b.color; g.beginPath(); g.moveTo(0, -b.r); g.quadraticCurveTo(b.r * 1.3, 0, 0, b.r); g.quadraticCurveTo(-b.r * 1.3, 0, 0, -b.r); g.fill();
+      }
       g.restore();
     }
     if (t < ms) requestAnimationFrame(frame);

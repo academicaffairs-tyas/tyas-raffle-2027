@@ -1,59 +1,59 @@
 /* 第二階段尾牙抽獎畫面專用。共用樣式在 css/style.css，這裡只放本頁才需要的部分。 */
 
-.s2-en { font-size: .72em; font-weight: 600; opacity: .8; letter-spacing: .08em; }
-.s2-note { font-size: clamp(12px, 1.1vw, 18px); color: #ffe9c9; opacity: .75; }
-.s2-why { color: #ffd0a8; font-weight: 700; }
+.s2-note { font-size: clamp(13px, 1.1vw, 20px); }
+.s2-note .zh { font-size: .85em; margin-left: .5em; }
+.s2-why { background: var(--lacquer); border-radius: 10px; padding: .8vh 1.4vw; font-weight: 700; }
 .stepper button:disabled { opacity: .35; cursor: not-allowed; }
 
 /* 頁尾 */
 .stage-foot a.btn { text-decoration: none; }
-.s2-chip {
-  background: #ffffff14; border: 1px solid #ffffff30; color: #ffe9c9;
-  padding: 4px 10px; border-radius: 999px; font-variant-numeric: tabular-nums;
-}
+.s2-chip { font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* 得獎畫面：獎項卡縮小，把視覺重心留給得獎者 */
 .s2-show { gap: 1.6vh; }
-.prize-card.compact { padding: 1.2vh 2vw; width: min(100%, 760px); }
+.prize-card.compact { --r: 1.2vh; padding: 1vh 2vw; width: min(90%, 720px); }
 .prize-card.compact .sponsor { font-size: clamp(12px, 1.2vw, 20px); }
-.prize-card.compact .p-zh { font-size: clamp(20px, 2.6vw, 44px); }
-.prize-card.compact .p-en { font-size: clamp(12px, 1.2vw, 20px); }
+.prize-card.compact .p-main { font-size: clamp(20px, 2.6vw, 46px); }
+.prize-card.compact .p-sub { font-size: clamp(12px, 1.15vw, 20px); margin-top: 0; }
 
 /* 單一得獎者：固定高度的框，名字不換行，由程式縮放字級塞滿 */
 .winners.single { grid-template-columns: minmax(0, 1fr); }
 .winners.single .winner, .winners.single .s2-slot { grid-template-columns: minmax(0, 1fr); border: 0; background: transparent; }
 .s2-namebox { width: 100%; min-width: 0; height: 22vh; display: grid; place-items: center; overflow: hidden; overflow: clip visible; }
-.s2-namebox > * { white-space: nowrap; overflow-wrap: normal; font-weight: 900; line-height: 1.2; text-shadow: 0 6px 24px #0008; }
+.s2-namebox > * { white-space: nowrap; overflow-wrap: normal; line-height: 1.2; }
 
 /* 多位得獎者：每列幾位由程式依人數決定（--cols），最後一列置中；
    字級由程式整體縮放（--s），全部放得進畫面，長的英文姓名也不會從單字中間斷開 */
 .winners.many {
   --s: 1; --gap: 1.1vw; --fs: clamp(22px, 3.2vw, 58px);
   display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch; gap: var(--gap);
-  width: 100%; max-width: 1320px; max-height: 52vh; overflow-y: auto; padding: 2px;
+  width: 100%; max-width: 1320px; max-height: 50vh; overflow-y: auto; padding: 2px;
 }
 .winners.many .winner, .winners.many .s2-slot {
   flex: 0 0 calc((100% - var(--gap) * (var(--cols) - 1) - 1px) / var(--cols));
   grid-template-columns: minmax(0, 1fr); align-content: center;
-  padding: calc(1.4vh * var(--s)) .8vw; gap: calc(.6vh * var(--s)); border-radius: 14px;
+  padding: calc(1.4vh * var(--s)) .8vw; gap: calc(.6vh * var(--s));
 }
-.winners.many .w-name, .winners.many .s2-rollname { font-size: calc(var(--fs) * var(--s)); width: 100%; text-align: center; overflow-wrap: normal; }
-.winners.many .w-table { font-size: calc(clamp(14px, 1.5vw, 24px) * (.4 + .6 * var(--s))); white-space: nowrap; letter-spacing: .05em; }
+
+.winners.many .w-name, .winners.many .s2-rollname { font-size: calc(var(--fs) * var(--s)); width: 100%; text-align: center; overflow-wrap: normal; word-break: keep-all; /* 中文姓名不拆行 */ }
+.winners.many .w-table { font-size: calc(clamp(14px, 1.5vw, 24px) * (.4 + .6 * var(--s))); white-space: nowrap; }
 .winners.many.dense { max-width: 100%; }
 .winners.many.dense .btn.small { padding: 3px 8px; font-size: 12px; }
 
 /* 動畫進行中的格子。外觀與 .winner 相同，但名字落定前不掛 .winner / .w-name，
    畫面上（以及任何讀取畫面的人或程式）就不會把滾動中的名字當成得獎者。 */
 .s2-slot {
-  background: #00000040; border: 1px solid #ffd75e80; border-radius: 16px; padding: 1.6vh 1.4vw;
+  background: var(--wool); color: var(--seal); border-radius: 14px; padding: 1.6vh 1.4vw;
   display: grid; gap: .6vh; justify-items: center; min-width: 0;
 }
-.s2-rollname { font-weight: 900; font-size: clamp(26px, 3.4vw, 60px); line-height: 1.1; }
-.s2-rollname.rolling { color: #ffe9a8; filter: blur(.4px); }
+.s2-rollname { font-size: clamp(26px, 3.2vw, 60px); line-height: 1.12; }
+.s2-rollname.rolling { color: #D9534F; }
+.winners.single .s2-slot { color: var(--wool); }
+.winners.single .s2-rollname.rolling { color: var(--foil); }
 .winners.many .s2-rollname { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .winners.many .s2-slot { opacity: .45; transition: opacity .15s; }
-.winners.many .s2-slot.now { opacity: 1; border-color: var(--gold); }
-.s2-slot .w-table { color: var(--gold); font-weight: 800; letter-spacing: .1em; visibility: hidden; }
+.winners.many .s2-slot.now { opacity: 1; box-shadow: 0 0 0 4px var(--foil); }
+.s2-slot .w-table { font-weight: 700; visibility: hidden; }
 .winners.single .s2-slot .w-table { font-size: clamp(16px, 1.8vw, 30px); }
 /* 先佔位、不顯示：動畫結束時版面才不會跳動 */
 .s2-slot .btn, .s2-anim .winner .btn, .s2-anim .cta { visibility: hidden; }

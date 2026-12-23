@@ -94,7 +94,7 @@ export default function register(s, env) {
     await s1Wait(stage1, 'OPENING');
     const scr = await s1Read(stage1);
     assert.equal(scr.count, '0 / 8');
-    assert.ok(scr.sublines.includes('8 位教職員，8 個獎項 / 8 staff, 8 prizes'));
+    assert.ok(scr.sublines.includes('8 staff, 8 prizes 8 位教職員，8 個獎項'));
     await until(async () => (await s2Read(stage2)).count === '0 / 7', '第二階段得獎名單清空');
     assert.equal((await s2Read(stage2)).stats, '已報到 0 位，可抽 0 位，待抽獎項 7 個');
     // 後台統計歸零。

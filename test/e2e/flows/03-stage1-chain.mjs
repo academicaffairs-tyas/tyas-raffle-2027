@@ -53,7 +53,7 @@ export async function crossCheck(page, total) {
     assert.ok(z, '畫面顯示恭喜，但資料庫裡這位沒有獎');
     assert.equal(scr.prizeZh, z.nameZh, '畫面上的獎項與資料庫不同');
     assert.equal(scr.prizeEn, z.nameEn);
-    assert.equal(scr.sponsor, z.sponsor);
+    assert.equal(scr.sponsor, z.sponsor ? `From ${z.sponsor}` : '');
   }
   return { scr, db, drawn, s1, people, prizes };
 }
@@ -73,9 +73,9 @@ export default function register(s, env) {
     await login(page, env.admin);
     await s1Wait(page, 'OPENING');
     const { scr } = await crossCheck(page, 8);
-    assert.equal(scr.name, `由 ${OPENER} 開抽`);
-    assert.ok(scr.sublines.includes(`Opening draw by ${OPENER}`));
-    assert.ok(scr.sublines.includes('8 位教職員，8 個獎項 / 8 staff, 8 prizes'), scr.sublines.join('｜'));
+    assert.equal(scr.name, OPENER);
+    assert.equal(scr.eyebrow, 'Opening draw by 開抽');
+    assert.ok(scr.sublines.includes('8 staff, 8 prizes 8 位教職員，8 個獎項'), scr.sublines.join('｜'));
     assert.equal(scr.cta, '抽出第一位');
     assert.equal(scr.ctaDisabled, false);
     assert.equal(scr.proxyVisible, false, '開場不應該出現代抽勾選');
@@ -102,7 +102,7 @@ export default function register(s, env) {
     const { scr, db, s1 } = await crossCheck(page, 8);
     assert.ok(ELIGIBLE.includes(scr.name), `抽到名單外的人：${scr.name}`);
     assert.equal(scr.cta, '抽我的獎');
-    assert.equal(scr.pickedBy, `由 ${OPENER} 抽出 / Picked by ${OPENER}`);
+    assert.equal(scr.pickedBy, `Picked by ${OPENER} 由 ${OPENER} 抽出`);
     assert.equal(scr.proxyVisible, true);
     assert.equal(scr.proxyChecked, false);
     assert.equal(s1.pickedBy, OPENER);
@@ -134,7 +134,7 @@ export default function register(s, env) {
     await s1Press(page, 'PRIZE');
     let r = await crossCheck(page, 8);
     assert.notEqual(r.scr.name, order[0]);
-    assert.equal(r.scr.pickedBy, `由 ${order[0]} 抽出 / Picked by ${order[0]}`);
+    assert.equal(r.scr.pickedBy, `Picked by ${order[0]} 由 ${order[0]} 抽出`);
     order.push(r.scr.name);
     proxyName = r.scr.name;
     await page.check('#s1Proxy');
@@ -182,7 +182,7 @@ export default function register(s, env) {
     const r = await crossCheck(page, 8);
     assert.equal(r.scr.name, order[2]);
     assert.equal(r.scr.cta, '抽我的獎');
-    assert.equal(r.scr.pickedBy, `由 ${order[1]} 抽出 / Picked by ${order[1]}`);
+    assert.equal(r.scr.pickedBy, `Picked by ${order[1]} 由 ${order[1]} 抽出`);
     assert.equal(r.drawn.length, 2);
     const z = r.prizes.get(prizeId);
     assert.deepEqual([z.status, z.winnerId, z.winnerName, z.drawnAt, z.drawnSeq, z.proxy], ['pending', null, null, null, null, false]);
@@ -219,7 +219,7 @@ export default function register(s, env) {
     assert.equal(r2.scr.name, order[2]);
     assert.equal(r2.scr.cta, '抽我的獎');
     assert.equal(r2.scr.ctaDisabled, false);
-    assert.equal(r2.scr.pickedBy, `由 ${order[1]} 抽出 / Picked by ${order[1]}`);
+    assert.equal(r2.scr.pickedBy, `Picked by ${order[1]} 由 ${order[1]} 抽出`);
     assert.equal(r2.db.state.seq, r.db.state.seq, '重新整理不應該產生任何寫入');
   });
 
@@ -241,7 +241,7 @@ export default function register(s, env) {
       const r = await crossCheck(page, 8);
       assert.ok(ELIGIBLE.includes(r.scr.name), `抽到名單外的人：${r.scr.name}`);
       assert.ok(!order.includes(r.scr.name), `已經得獎的人又被抽到：${r.scr.name}`);
-      assert.equal(r.scr.pickedBy, `由 ${order[order.length - 1]} 抽出 / Picked by ${order[order.length - 1]}`);
+      assert.equal(r.scr.pickedBy, `Picked by ${order[order.length - 1]} 由 ${order[order.length - 1]} 抽出`);
       order.push(r.scr.name);
       await s1Press(page, k === 8 ? 'DONE' : 'PERSON');
       const r2 = await crossCheck(page, 8);
@@ -251,7 +251,7 @@ export default function register(s, env) {
     const scr = await s1Read(page);
     assert.equal(scr.step, 'DONE');
     assert.equal(scr.cta, null, '結束畫面不應該再有抽獎按鈕');
-    assert.equal(await page.locator('.s1-finale').textContent(), '全部抽完，恭喜大家');
+    assert.equal(await page.locator('.s1-finale').textContent(), 'Everyone has a prize!');
     assert.equal(scr.name, order[7], '結束畫面保留最後一位與他的獎');
     assert.equal(scr.count, '8 / 8');
     assert.equal(scr.mismatch, null);

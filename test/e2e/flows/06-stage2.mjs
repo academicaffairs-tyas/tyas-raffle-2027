@@ -64,14 +64,14 @@ async function crossCheck(page) {
   assert.deepEqual(scr.side.map((x) => x.name), drawn.map((z) => z.winnerName), '側欄得獎名單與資料庫不同');
   if (scr.view === 'ready' && pending.length) {
     assert.equal(scr.prizeZh, pending[0].nameZh, '畫面上的下一個獎項與資料庫的佇列不同');
-    assert.equal(scr.sponsor, pending[0].sponsor ? `贊助：${pending[0].sponsor}` : '');
+    assert.equal(scr.sponsor, pending[0].sponsor ? `From ${pending[0].sponsor}` : '');
   }
   if (scr.view === 'show') {
     for (const w of scr.winners) {
       const z = drawn.find((x) => x.winnerName === w.name);
       assert.ok(z, `畫面顯示 ${w.name} 得獎，但資料庫沒有這筆紀錄`);
       assert.equal(z.nameZh, scr.prizeZh);
-      assert.equal(w.table, `${z.winnerTable} 桌 / Table ${z.winnerTable}`);
+      assert.equal(w.table, `Table ${z.winnerTable} ${z.winnerTable} 桌`);
     }
   }
   return { scr, db, drawn, pool, pending, people };
@@ -97,8 +97,8 @@ export default function register(s, env) {
     assert.deepEqual(pool.map((p) => p.id).sort(), POOL);
     assert.equal(scr.prizeZh, '多功能電烤盤');
     assert.equal(scr.prizeEn, 'Electric Griddle');
-    assert.equal(scr.sponsor, '贊助：統竣裝潢');
-    assert.equal(scr.eligible, '可抽人數 6 位 / 6 eligible');
+    assert.equal(scr.sponsor, 'From 統竣裝潢');
+    assert.equal(scr.eligible, '6 people in the draw 可抽人數 6 位');
     assert.equal(scr.stats, '已報到 8 位，可抽 6 位，待抽獎項 7 個');
     assert.equal(scr.cta, '抽獎');
     assert.equal(scr.stepper, null, '只有一個的獎不需要選數量');
@@ -147,14 +147,14 @@ export default function register(s, env) {
     const next = await crossCheck(page);
     assert.equal(next.scr.view, 'ready');
     assert.equal(next.scr.prizeZh, '新台幣 $6,000');
-    assert.equal(next.scr.eligible, '可抽人數 5 位 / 5 eligible');
+    assert.equal(next.scr.eligible, '5 people in the draw 可抽人數 5 位');
   });
 
   s.test('一次抽出三個相同的紅包：三位不同的得獎者', async () => {
     await s2WaitReady(page, true);
     let scr = await s2Read(page);
     assert.deepEqual(scr.stepper, { n: 1, minusDisabled: true, plusDisabled: false });
-    assert.equal(scr.note, '同款獎項還有 3 個 / 3 of this prize left');
+    assert.equal(scr.note, '3 of this prize left 同款獎項還有 3 個');
     await page.click('.stepper button[aria-label="增加一名"]');
     await page.click('.stepper button[aria-label="增加一名"]');
     scr = await s2Read(page);
@@ -166,7 +166,7 @@ export default function register(s, env) {
     const r = await crossCheck(page);
     assert.equal(r.scr.winners.length, 3);
     assert.equal(r.scr.prizeZh, '新台幣 $6,000');
-    assert.equal(r.scr.sponsor, '贊助：董事長');
+    assert.equal(r.scr.sponsor, 'From 董事長');
     const zs = ['b002', 'b003', 'b004'].map((id) => r.db.prizes2.find((z) => z.id === id));
     assert.deepEqual(zs.map((z) => z.status), ['drawn', 'drawn', 'drawn']);
     assert.deepEqual(zs.map((z) => z.drawnSeq), [2, 3, 4]);
@@ -191,7 +191,7 @@ export default function register(s, env) {
     voided = r.db.prizes2.find((z) => z.id === 'b005').winnerId;
     assert.ok(POOL.includes(voided) && !winnersSeen.has(voided));
     await page.locator('.winner button', { hasText: '不在場，重抽' }).click();
-    const dlg = await waitDialog(page, `${scr.winners[0].name} 不在場？`);
+    const dlg = await waitDialog(page, `Is ${scr.winners[0].name} not here?`);
     assert.match(await dlg.locator('.dialog-body').textContent(), /這一筆會作廢[\s\S]*標記為離場[\s\S]*「iPad」回到待抽/);
     await dialogCancel(page);
     const again = await crossCheck(page);
@@ -203,13 +203,13 @@ export default function register(s, env) {
     await clearToasts(page);
     const name = NAMES[Number(voided.slice(1)) - 1];
     await page.locator('.winner button', { hasText: '不在場，重抽' }).click();
-    await dialogOk(page, `${name} 不在場？`);
+    await dialogOk(page, `Is ${name} not here?`);
     await waitToast(page, `已作廢，${name} 標記為離場，獎項回到待抽`, 'ok');
     await s2WaitReady(page, true);
     const r = await crossCheck(page);
     assert.equal(r.scr.view, 'ready');
     assert.equal(r.scr.prizeZh, 'iPad', '作廢的獎項要回到最前面可以重抽');
-    assert.equal(r.scr.eligible, '可抽人數 1 位 / 1 eligible');
+    assert.equal(r.scr.eligible, '1 person in the draw 可抽人數 1 位');
     const z = r.db.prizes2.find((x) => x.id === 'b005');
     assert.deepEqual([z.status, z.winnerId, z.winnerName, z.winnerTable, z.drawnAt, z.drawnSeq], ['pending', null, null, null, null, null]);
     const p = r.people.get(voided);
@@ -237,7 +237,7 @@ export default function register(s, env) {
     assert.equal(r.scr.view, 'ready');
     assert.equal(r.scr.prizeZh, '氣炸鍋');
     assert.equal(r.scr.ctaDisabled, true);
-    assert.equal(r.scr.why, '沒有可抽的人 / No one eligible');
+    assert.equal(r.scr.why, 'No one left in the draw. 沒有可抽的人');
     const before = await ownerGet('config/state');
     await page.locator(S2_CTA).click({ force: true, timeout: 2000 }).catch(() => {});
     await page.evaluate((sel) => document.querySelector(sel).click(), S2_CTA);
@@ -257,7 +257,7 @@ export default function register(s, env) {
     await s2WaitReady(page, true);
     const r = await crossCheck(page);
     assert.equal(r.scr.prizeZh, 'iPad');
-    assert.equal(r.scr.eligible, '可抽人數 1 位 / 1 eligible');
+    assert.equal(r.scr.eligible, '1 person in the draw 可抽人數 1 位');
     assert.deepEqual(r.pool.map((p) => p.id), [last]);
     const z = r.db.prizes2.find((x) => x.id === 'b005');
     assert.deepEqual([z.status, z.winnerId], ['pending', null]);
@@ -280,7 +280,7 @@ export default function register(s, env) {
     await until(async () => (await s2Read(page)).prizeZh === '新台幣 $2,000', '抽獎畫面出現加碼的紅包');
     const r = await crossCheck(page);
     assert.equal(r.scr.view, 'ready');
-    assert.equal(r.scr.sponsor, '贊助：校長');
+    assert.equal(r.scr.sponsor, 'From 校長');
     assert.equal(r.scr.prizeEn, 'Cash $2,000');
     assert.equal(r.scr.stats, '已報到 8 位，可抽 1 位，待抽獎項 4 個');
     assert.equal(r.scr.ctaDisabled, false);
@@ -323,7 +323,7 @@ export default function register(s, env) {
     await until(async () => (await s2Read(loser)).prizeZh === 'iPad', '另一台更新到下一個獎');
     const lr = await crossCheck(loser);
     assert.equal(lr.scr.ctaDisabled, true);
-    assert.equal(lr.scr.why, '沒有可抽的人 / No one eligible');
+    assert.equal(lr.scr.why, 'No one left in the draw. 沒有可抽的人');
     await crossCheck(winner);
     winnersSeen.add(last);
     await s2Next(winner);
@@ -335,7 +335,7 @@ export default function register(s, env) {
     assert.equal(await row.locator('input[data-f=left]').isChecked(), true, '後台要看得到離場註記');
     await row.locator('input[data-f=left]').uncheck();
     await until(async () => (await ownerGet(`people/${voided}`)).left === false, '離場註記取消');
-    await until(async () => (await s2Read(page)).eligible === '可抽人數 1 位 / 1 eligible', '抽獎畫面的可抽人數更新');
+    await until(async () => (await s2Read(page)).eligible === '1 person in the draw 可抽人數 1 位', '抽獎畫面的可抽人數更新');
     await s2WaitReady(page, true); // 剛按過「下一個」時抽獎鍵會短暫停用，等它恢復
     const r = await crossCheck(page);
     assert.deepEqual(r.pool.map((p) => p.id), [voided]);
@@ -352,7 +352,7 @@ export default function register(s, env) {
       await admin.locator('#s2Pending .pitem').first().getByRole('button', { name: '保留', exact: true }).click();
       await until(async () => (await admin.locator('#s2Pending .pitem').count()) === n - 1, '待抽清單少一個');
     }
-    await until(async () => (await s2Read(page)).why === '目前沒有待抽獎項 / No prize in queue', '抽獎畫面說明沒有待抽獎項');
+    await until(async () => (await s2Read(page)).why === 'No prizes waiting. Add one on the admin page. 目前沒有待抽獎項', '抽獎畫面說明沒有待抽獎項');
     const r = await crossCheck(page);
     assert.equal(r.scr.ctaDisabled, true);
     assert.equal(r.scr.hasCard, false, '沒有獎項時不應該留著上一個獎的卡片');

@@ -16,7 +16,7 @@ const app = document.getElementById('app');
 const titleZh = h('div', { class: 'zh' });
 const titleEn = h('div', { class: 'en' });
 const card = h('div', { class: 'ck-card' });
-app.replaceChildren(h('div', { class: 'ck-wrap' }, h('div', { class: 'ck-title' }, titleZh, titleEn), card));
+app.replaceChildren(h('div', { class: 'ck-wrap' }, h('div', { class: 'ck-title' }, titleEn, titleZh), h('img', { class: 'ck-ram', src: 'assets/ram.svg', alt: '' }), card));
 
 const code = readCode();
 let pub = null; // 最新的 config/public，尚未收到時為 null
@@ -35,8 +35,8 @@ let slowTimer = 0;
 
 // 搜尋框只建立一次，之後只重畫名單，輸入中的文字不會被洗掉。
 const searchInput = h('input', {
-  class: 'ck-search', type: 'text', placeholder: '輸入姓名搜尋 / Search your name',
-  'aria-label': '輸入姓名搜尋 Search your name', autocomplete: 'off', autocapitalize: 'off',
+  class: 'ck-search', type: 'text', placeholder: 'Search your name 輸入姓名',
+  'aria-label': 'Search your name 輸入姓名搜尋', autocomplete: 'off', autocapitalize: 'off',
   autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search', oninput: renderList,
 });
 const hintBox = h('p', { class: 'ck-hint' });
@@ -125,13 +125,13 @@ function show(name, ...nodes) {
 }
 
 function bigBtn(zh, en, onclick, kind = '') {
-  return h('button', { type: 'button', class: 'btn ck-btn ' + kind, onclick }, zh, h('small', null, en));
+  return h('button', { type: 'button', class: 'btn ck-btn ' + kind, onclick, dataset: { zh } }, en, h('small', { class: 'zh', lang: 'zh-Hant' }, zh));
 }
 
 function message(zh, en, actions) {
   return h('div', { class: 'ck-msg' },
-    h('div', { class: 'zh' }, zh),
     h('div', { class: 'en' }, en),
+    h('div', { class: 'zh', lang: 'zh-Hant' }, zh),
     actions && actions.length ? h('div', { class: 'ck-actions' + (actions.length === 1 ? ' one' : '') }, actions) : null);
 }
 
@@ -179,8 +179,8 @@ function showLoading() {
 function showSearch() {
   show('search',
     h('div', { class: 'ck-head' },
-      h('div', { class: 'zh' }, '請找到自己的姓名並點選'),
-      h('div', { class: 'en' }, 'Find your name and tap it')),
+      h('div', { class: 'en' }, 'Find your name and tap it'),
+      h('div', { class: 'zh', lang: 'zh-Hant' }, '請找到自己的姓名並點選')),
     searchInput, hintBox, listBox);
   if (guestsState === 'idle' || guestsState === 'failed') loadGuests();
   else renderList();
@@ -215,7 +215,7 @@ async function loadGuests() {
     if (guests && guests.length) {
       // 已經有名單時保留舊的，只提示重新載入沒有成功。
       guestsState = 'ready';
-      toast('名單重新載入失敗，請再試一次 / Could not reload the list', 'error');
+      toast('Could not reload the list. Please try again. 名單重新載入失敗', 'error');
     } else {
       guestsState = 'failed';
     }
@@ -228,7 +228,7 @@ function norm(s) {
 }
 
 function setHint(zh, en) {
-  hintBox.replaceChildren(...(zh ? [zh, h('span', { class: 'ck-en' }, en)] : []));
+  hintBox.replaceChildren(...(zh ? [en, h('span', { class: 'ck-zh', lang: 'zh-Hant' }, zh)] : []));
 }
 
 function renderList() {
@@ -274,9 +274,9 @@ function renderList() {
   listBox.replaceChildren(...found.slice(0, MAX_SHOWN).map((g) => {
     // 同名時才顯示桌號幫忙分辨；平常不顯示，減少名單上曝光的資訊。
     const extra = [
-      counts.get(g.name) > 1 && g.table ? `桌號 Table ${g.table}` : '',
-      done.has(g.id) ? '已報到 Checked in' : '',
-    ].filter(Boolean).join(' · ');
+      counts.get(g.name) > 1 && g.table ? `Table ${g.table}` : '',
+      done.has(g.id) ? 'Checked in 已報到' : '',
+    ].filter(Boolean).join(', ');
     return h('button', { type: 'button', class: 'ck-name' + (done.has(g.id) ? ' done' : ''), onclick: () => showConfirm(g) },
       h('span', null, g.name), extra ? h('small', null, extra) : null);
   }));
@@ -321,7 +321,7 @@ function finish(job, status, err) {
       showResult(rec, status);
     } else {
       // 來賓已經離開等待畫面（例如按了返回），補一個提示就好，不打斷目前的操作。
-      toast(`${rec.name} 已完成報到 / Checked in`, 'ok');
+      toast(`${rec.name} is checked in. 已完成報到`, 'ok');
       if (view === 'search') renderList();
     }
     return;
@@ -357,15 +357,15 @@ function showResult(rec, status) {
   const others = memory.filter((r) => r.id !== rec.id);
   show('result', h('div', { class: 'ck-result' },
     h('div', { class: 'who' }, rec.name),
-    h('div', { class: 'status' }, line[0], h('span', { class: 'ck-en' }, line[1])),
+    h('div', { class: 'status' }, line[1], h('span', { class: 'ck-zh', lang: 'zh-Hant' }, line[0])),
     table ? [
-      h('div', { class: 'table-label' }, '桌號 TABLE'),
+      h('div', { class: 'table-label' }, 'Your table 您的桌號'),
       h('div', { class: 'table' + (table.length > 3 ? ' long' : '') }, table),
     ] : null,
-    party > 1 ? h('div', { class: 'party' }, `同行共 ${party} 位`, h('span', { class: 'ck-en' }, `Party of ${party}`)) : null,
+    party > 1 ? h('div', { class: 'party' }, `Party of ${party}`, h('span', { class: 'ck-zh', lang: 'zh-Hant' }, `同行共 ${party} 位`)) : null,
     others.length ? h('div', { class: 'ck-others' },
-      '這支手機也已完成報到', h('span', { class: 'ck-en' }, 'Also checked in on this phone'),
-      others.map((r) => h('div', null, h('b', null, r.name), r.table ? `　桌號 Table ${r.table}` : ''))) : null,
+      'Also checked in on this phone', h('span', { class: 'ck-zh', lang: 'zh-Hant' }, '這支手機也已完成報到'),
+      others.map((r) => h('div', null, h('b', null, r.name), r.table ? `, Table ${r.table}` : ''))) : null,
     h('div', { class: 'ck-actions one' },
       bigBtn('幫其他人報到', 'Check in someone else', () => {
         dismissed = true;

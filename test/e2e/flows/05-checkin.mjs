@@ -63,7 +63,7 @@ export default function register(s, env) {
   s.test('手機掃碼進入：要先輸入姓名才列出名單，搜尋不分大小寫與空白', async () => {
     phone = await phoneOpen(env, '#c=' + CODE);
     await phone.locator('.ck-head .zh', { hasText: '請找到自己的姓名並點選' }).waitFor();
-    await until(async () => (await view(phone)).hint === '請輸入姓名的任何一部分Type any part of your name', '提示輸入姓名');
+    await until(async () => (await view(phone)).hint === 'Type any part of your name請輸入姓名的任何一部分', '提示輸入姓名');
     assert.deepEqual((await view(phone)).names, [], '名單超過 12 人時不應該整份列出');
     assert.equal(await phone.locator('.ck-title .zh').textContent(), '測試抽獎');
     await phone.fill('.ck-search', 'a');
@@ -117,7 +117,7 @@ export default function register(s, env) {
     await phone.locator('.ck-head .zh').waitFor();
     await phone.fill('.ck-search', 'alice');
     const item = phone.locator('.ck-name', { hasText: 'Alice Wang' });
-    assert.match(await item.textContent(), /已報到 Checked in/);
+    assert.match(await item.textContent(), /Checked in 已報到/);
     await item.click();
     await phone.locator('.ck-btn.primary', { hasText: '確認' }).click();
     await phone.locator('.ck-result').waitFor();

@@ -6,8 +6,9 @@ import {
 } from '../store.js';
 import {
   h, confirmBox, run, toast, requireAdmin, roll, sound, confetti, fitText, watchError,
+  bi, ensureFonts, stageScene,
 } from '../ui.js';
-import { s1Remaining, s1Candidates, drawnList } from '../draw.js';
+import { s1Remaining, s1Candidates, drawnList, prizeMain, prizeSub } from '../draw.js';
 
 // 揭曉後按鈕短暫不能按，避免老師連按時直接觸發下一步。
 const COOL_MS = 1000;
@@ -58,8 +59,16 @@ function start() {
 }
 
 function onData() {
+  loadFonts();
   flushWaiters();
   schedule();
+}
+
+/** 名單或獎項有新的字時先載入字體，載完再重新量一次字級。 */
+function loadFonts() {
+  if (!ready()) return;
+  ensureFonts([pub.titleEn, pub.titleZh, pub.opener, ...people.map((p) => p.name), ...prizes.flatMap((z) => [z.nameEn, z.nameZh])].map((x) => x || ''))
+    .then((fresh) => { if (fresh && !busy) fitList.forEach(fit); });
 }
 
 // 同一次寫入會讓三個監聽先後觸發，稍微合併再畫，避免中間狀態閃一下。
@@ -78,51 +87,52 @@ const ready = () => !!(pub && state && people && prizes);
 function buildShell() {
   el.titleZh = h('div', { class: 't-zh' });
   el.titleEn = h('div', { class: 't-en' });
-  el.watermark = h('div', { class: 'watermark', 'aria-hidden': 'true' });
+  el.scene = stageScene();
   el.center = h('div', { class: 'stage-center', id: 's1Center' });
 
   el.dot = h('span', { class: 'dot', id: 's1Dot' });
-  el.connText = h('span', null, '連線中');
-  el.undo = h('button', { type: 'button', class: 'btn small', id: 's1Undo' }, '復原上一步');
+  el.connText = h('span', null, 'Connecting');
+  el.undo = h('button', { type: 'button', class: 'btn small', id: 's1Undo' }, bi('Undo', '復原上一步'));
   el.undo.addEventListener('click', () => onUndo(el.undo));
-  el.full = h('button', { type: 'button', class: 'btn small', id: 's1Full', onclick: toggleFullscreen }, '全螢幕');
-  el.testChip = h('span', { class: 'warn-chip', id: 's1Test', hidden: true }, '測試模式');
+  el.full = h('button', { type: 'button', class: 'btn small', id: 's1Full', onclick: toggleFullscreen }, bi('Full screen', '全螢幕'));
+  el.testChip = h('span', { class: 'warn-chip', id: 's1Test', hidden: true }, 'Test mode 測試模式');
   el.mismatch = h('span', { class: 'warn-chip', id: 's1Mismatch', hidden: true });
   const foot = h('div', { class: 'stage-foot' },
     h('span', { class: 's1-conn' }, el.dot, el.connText),
     el.undo, el.full,
-    h('a', { class: 'btn small', href: 'admin.html' }, '後台'),
+    h('a', { class: 'btn small', href: 'admin.html' }, bi('Admin', '後台')),
     h('span', { class: 'spacer' }),
     el.testChip, el.mismatch);
 
   el.count = h('span', { class: 'count', id: 's1Count' }, '');
   el.sideList = h('div', { class: 'side-list', id: 's1Side' });
   const side = h('aside', { class: 'stage-side' },
-    h('div', { class: 'side-head' }, h('span', null, '已抽出', h('small', null, 'Drawn')), el.count),
+    h('div', { class: 'side-head' }, h('span', null, bi('Winners', '得獎名單')), el.count),
     el.sideList);
 
   // 代抽勾選只建立一次，重畫時搬回原位，勾選狀態才不會被洗掉。
   el.proxyInput = h('input', { type: 'checkbox', id: 's1Proxy' });
-  el.proxyLabel = h('label', { class: 'proxy' }, el.proxyInput, h('span', null, '代抽（本人不在場） / Drawn by proxy'));
+  el.proxyLabel = h('label', { class: 'proxy' }, el.proxyInput, h('span', null, bi('Drawing for someone who is away', '代抽（本人不在場）')));
 
   const main = h('main', { class: 'stage-main' },
-    h('div', { class: 'stage-head' }, el.titleZh, el.titleEn),
-    el.watermark, el.center, foot);
+    el.scene.el, h('div', { class: 'stage-head' }, el.titleEn, el.titleZh), el.center, foot);
   document.getElementById('app').replaceChildren(h('div', { class: 'stage-wrap' }, main, side));
-  el.center.replaceChildren(eyebrow('載入中', 'Loading'));
+  el.center.replaceChildren(lead('Loading', '載入中'));
 }
 
 function setConn() {
   if (!el.dot) return;
   const on = connected && navigator.onLine;
   el.dot.classList.toggle('on', on);
-  el.connText.textContent = on ? '已連線' : (navigator.onLine ? '連線中斷，重新連線中' : '離線');
+  const [en, zh] = on ? ['Connected', '已連線'] : navigator.onLine ? ['Reconnecting', '連線中斷，重新連線中'] : ['Offline', '離線'];
+  el.connText.textContent = en;
+  el.connText.title = zh;
 }
 
 // ---------- 小元件 ----------
 
-function eyebrow(zh, en) {
-  return h('div', { class: 'eyebrow' }, h('b', null, zh), ' / ' + en);
+function lead(en, zh) {
+  return h('div', { class: 'lead' }, bi(en, zh));
 }
 
 function nameBox(text, size) {
@@ -146,22 +156,25 @@ function textUnits(text) {
 }
 
 /** 獎項名稱較長時縮小字級，卡片才不會高到把按鈕擠出畫面。 */
-function sizePrize(zh, text) {
+function sizePrize(main, text) {
   const u = textUnits(text);
-  zh.classList.toggle('s1-long', u > 12 && u <= 30);
-  zh.classList.toggle('s1-xlong', u > 30);
+  main.classList.toggle('long', u > 12 && u <= 26);
+  main.classList.toggle('xlong', u > 26);
 }
 
 function prizeCard(z) {
-  const sponsor = h('div', { class: 'sponsor' }, z ? z.sponsor || '' : '');
-  const zh = h('div', { class: 'p-zh' }, z ? z.nameZh || '' : '');
-  sizePrize(zh, z ? z.nameZh : '');
-  const en = h('div', { class: 'p-en' }, z ? z.nameEn || '' : '');
-  return { card: h('div', { class: 'prize-card' }, sponsor, zh, en), sponsor, zh, en };
+  const p = z || {};
+  const sponsor = h('div', { class: 'sponsor' }, sponsorText(p.sponsor));
+  const main = h('div', { class: 'p-main' }, prizeMain(p));
+  sizePrize(main, prizeMain(p));
+  const sub = h('div', { class: 'p-sub zh', lang: 'zh-Hant' }, prizeSub(p));
+  return { card: h('div', { class: 'prize-card', dataset: { zh: p.nameZh || '', en: p.nameEn || '' } }, sponsor, main, sub), sponsor, main, sub };
 }
 
-function ctaButton(zh, en, onClick) {
-  const btn = h('button', { type: 'button', class: 'cta', id: 's1Cta' }, h('span', null, zh), h('small', null, en));
+const sponsorText = (x) => (x ? `From ${x}` : '');
+
+function ctaButton(en, zh, onClick) {
+  const btn = h('button', { type: 'button', class: 'cta', id: 's1Cta', dataset: { zh } }, h('span', null, en), h('small', { class: 'zh', lang: 'zh-Hant' }, zh));
   btn.addEventListener('click', () => onClick(btn));
   return btn;
 }
@@ -218,7 +231,7 @@ function render() {
   if (pub) {
     el.titleZh.textContent = pub.titleZh || '';
     el.titleEn.textContent = pub.titleEn || '';
-    el.watermark.textContent = pub.theme || '';
+    el.scene.theme(pub.theme || '');
   }
   if (!ready()) return;
   renderSide();
@@ -235,12 +248,12 @@ function renderSide() {
   lastSideKey = key;
   el.count.textContent = `${drawn.length} / ${total}`;
   if (!drawn.length) {
-    el.sideList.replaceChildren(h('div', { class: 'side-empty' }, '尚未開始 / Not started yet'));
+    el.sideList.replaceChildren(h('div', { class: 'side-empty' }, 'The first name is about to be drawn.', h('div', { class: 'zh', lang: 'zh-Hant' }, '尚未開始')));
     return;
   }
   el.sideList.replaceChildren(...drawn.map((z) => h('div', { class: 'side-item' },
-    h('div', { class: 'n' }, z.winnerName || '', z.proxy ? h('span', { class: 'tag' }, '代抽') : null),
-    h('div', { class: 'z' }, [z.sponsor, z.nameZh].filter(Boolean).join(' ')))));
+    h('div', { class: 'n' }, z.winnerName || '', z.proxy ? h('span', { class: 'tag', title: '代抽' }, 'proxy') : null),
+    h('div', { class: 'z' }, [prizeMain(z), z.sponsor].filter(Boolean).join(', ')))));
   el.sideList.scrollTop = 0;
 }
 
@@ -249,7 +262,8 @@ function renderFoot() {
   const pending = prizes.filter((z) => z.status === 'pending').length;
   const waiting = s1Remaining(people).length;
   el.mismatch.hidden = pending === waiting;
-  el.mismatch.textContent = `獎項 ${pending} 個，待抽 ${waiting} 人，數量不符`;
+  el.mismatch.textContent = `${pending} prizes for ${waiting} people 數量不符`;
+  el.mismatch.title = `獎項 ${pending} 個，待抽 ${waiting} 人，數量不符`;
 }
 
 function wonPrize(personId) {
@@ -305,6 +319,7 @@ function renderCenter() {
   if (model.kind === 'DONE' && prevKind && prevKind !== 'DONE' && !skipDoneConfetti) {
     confetti(6000);
     sound.win();
+    el.scene.hop();
   }
   prevKind = model.kind;
   current = model;
@@ -337,32 +352,30 @@ function draw(m, anim) {
   const hide = anim ? ' s1-hidden' : '';
 
   if (m.kind === 'EMPTY') {
-    const title = m.noPeople && m.noPrizes ? '還沒有第一階段的名單與獎項'
-      : m.noPeople ? '名單上還沒有參加第一階段的教職員'
-        : '還沒有第一階段的獎項';
+    const [en, zh] = m.noPeople && m.noPrizes ? ['Add the staff list and prizes', '還沒有第一階段的名單與獎項']
+      : m.noPeople ? ['Add the staff list', '名單上還沒有參加第一階段的教職員']
+        : ['Add the Stage 1 prizes', '還沒有第一階段的獎項'];
     nodes = [h('div', { class: 's1-empty' },
-      eyebrow('尚未準備好', 'Not ready yet'),
-      h('div', { class: 's1-empty-title' }, title),
-      h('div', { class: 's1-empty-body' }, '請先到後台匯入教職員名單與第一階段獎項，這個畫面會自動更新。'),
-      h('div', { class: 's1-empty-body s1-en' }, 'Please add the staff list and Stage 1 prizes on the admin page first.'),
-      h('a', { class: 'cta secondary', href: 'admin.html' }, '前往後台'))];
+      h('div', { class: 's1-empty-title' }, en),
+      h('div', { class: 's1-empty-body' }, 'Import them on the admin page and this screen will update by itself.'),
+      h('div', { class: 's1-empty-body zh', lang: 'zh-Hant' }, zh + '。請先到後台匯入，這個畫面會自動更新。'),
+      h('a', { class: 'cta secondary', href: 'admin.html' }, 'Open admin', h('small', { class: 'zh' }, '前往後台')))];
   } else if (m.kind === 'OPENING') {
-    const nb = nameBox(m.opener ? `由 ${m.opener} 開抽` : '開抽', 'mid');
-    const btn = ctaButton('抽出第一位', 'Draw the first', onOpen);
+    const nb = nameBox(m.opener || 'Let’s begin', 'mid');
+    const btn = ctaButton('Draw the first name', '抽出第一位', onOpen);
     btn.disabled = !m.can;
     refs.cta = btn;
     nodes = [
-      eyebrow('開場', 'Opening'),
+      m.opener ? lead('Opening draw by', '開抽') : lead('Opening draw', '開抽'),
       nb.box,
-      h('div', { class: 'subline s1-en' }, m.opener ? `Opening draw by ${m.opener}` : 'Opening draw'),
-      h('div', { class: 'subline', id: 's1Counts' }, `${m.n} 位教職員，${m.m} 個獎項 / ${m.n} staff, ${m.m} prizes`),
+      h('div', { class: 'subline', id: 's1Counts' }, bi(`${m.n} staff, ${m.m} prizes`, `${m.n} 位教職員，${m.m} 個獎項`)),
       btn,
-      m.can ? null : hint('名單上的人都已經有獎項了。若要重新開始，請到後台清除第一階段的結果。'),
+      m.can ? null : hint('Everyone already has a prize. To start over, clear the Stage 1 results on the admin page. 名單上的人都已經有獎項了，若要重新開始，請到後台清除第一階段的結果。'),
     ];
   } else if (m.kind === 'PRIZE') {
     const nb = nameBox(m.name);
     refs.name = nb.name;
-    const btn = ctaButton('抽我的獎', 'Draw my prize', onPrize);
+    const btn = ctaButton('Draw my prize', '抽我的獎', onPrize);
     btn.disabled = anim || !m.can;
     if (anim) btn.classList.add('s1-hidden');
     refs.cta = btn;
@@ -373,44 +386,44 @@ function draw(m, anim) {
     }
     el.proxyLabel.className = 'proxy' + hide;
     nodes = [
-      eyebrow('輪到', 'Now up'),
+      lead('You’re up', '輪到'),
       nb.box,
-      h('div', { class: 'subline', id: 's1PickedBy' }, m.by ? `由 ${m.by} 抽出 / Picked by ${m.by}` : ''),
+      h('div', { class: 'subline', id: 's1PickedBy' }, m.by ? bi(`Picked by ${m.by}`, `由 ${m.by} 抽出`) : ''),
       btn,
       el.proxyLabel,
-      m.can || anim ? null : hint('目前沒有待抽的獎項。請到後台新增獎項，或把保留區的獎項移回待抽。'),
+      m.can || anim ? null : hint('No prizes left to draw. Add one on the admin page. 目前沒有待抽的獎項，請到後台新增。'),
     ];
   } else if (m.kind === 'PERSON') {
     const nb = nameBox(m.name, 'small');
     const pc = prizeCard(m.prize);
-    Object.assign(refs, { name: nb.name, card: pc.card, sponsor: pc.sponsor, zh: pc.zh, en: pc.en });
-    const btn = ctaButton('抽下一位', 'Draw the next', onNext);
+    Object.assign(refs, { name: nb.name, card: pc.card, sponsor: pc.sponsor, main: pc.main, sub: pc.sub });
+    const btn = ctaButton('Draw the next name', '抽下一位', onNext);
     btn.disabled = anim || !m.can;
     if (anim) btn.classList.add('s1-hidden');
     refs.cta = btn;
     nodes = [
-      eyebrow('恭喜', 'Congratulations'),
+      lead('Congratulations', '恭喜'),
       nb.box,
       pc.card,
-      m.prize && m.prize.proxy ? h('div', { class: 'subline' }, '代抽，獎項會轉交本人 / Drawn by proxy') : null,
+      m.prize && m.prize.proxy ? h('div', { class: 'subline' }, bi('Drawn by proxy. The prize will be passed on.', '代抽，獎項會轉交本人')) : null,
       btn,
       m.can || anim ? null : hint(m.noPrize
-        ? `還有 ${m.waiting} 位沒抽，但獎項已經用完。請到後台新增第一階段獎項，這裡會自動更新。`
-        : '名單上已經沒有其他人可以抽了。請到後台確認名單與獎項數量。'),
+        ? `${m.waiting} people still need a prize, but none are left. Add more on the admin page. 還有 ${m.waiting} 位沒抽，但獎項已經用完，請到後台新增。`
+        : 'No one else can be drawn. Check the list on the admin page. 名單上已經沒有其他人可以抽了，請到後台確認。'),
     ];
   } else {
     const nb = m.name ? nameBox(m.name, 'small') : null;
     const pc = m.prize ? prizeCard(m.prize) : null;
     nodes = [
-      eyebrow('圓滿完成', 'Finale'),
-      h('div', { class: 's1-finale' }, '全部抽完，恭喜大家'),
-      h('div', { class: 'subline s1-en' }, 'All done. Congratulations'),
+      h('div', { class: 's1-finale' }, 'Everyone has a prize!'),
+      h('div', { class: 'subline' }, bi('Three rams bring a fresh start.', '全部抽完，恭喜大家，三陽開泰')),
       nb ? nb.box : null,
       pc ? pc.card : null,
-      m.prize && m.prize.proxy ? h('div', { class: 'subline' }, '代抽，獎項會轉交本人 / Drawn by proxy') : null,
+      m.prize && m.prize.proxy ? h('div', { class: 'subline' }, bi('Drawn by proxy. The prize will be passed on.', '代抽，獎項會轉交本人')) : null,
     ];
   }
 
+  el.scene.mode(['OPENING', 'DONE', 'EMPTY'].includes(m.kind) ? 'trio' : 'one');
   el.center.dataset.step = m.kind;
   el.center.replaceChildren(...nodes.filter(Boolean));
   fitList.forEach(fit);
@@ -435,7 +448,7 @@ async function act(btn, commit, animate) {
   let ok = false;
   const small = btn.querySelector('small');
   // 網路慢時讓現場知道已經按到了，不要再按。
-  const slow = setTimeout(() => { if (small) small.textContent = '記錄中，請稍候 / Saving'; }, 700);
+  const slow = setTimeout(() => { if (small) small.textContent = 'Saving 記錄中'; }, 700);
   try {
     const res = await run(btn, commit);
     clearTimeout(slow);
@@ -505,16 +518,17 @@ async function animatePrize(res, pending, remainingAfter, proxy) {
   };
   const refs = draw({ kind: 'PERSON', id: person.id, name: person.name, prize: won, can: true }, true);
   refs.sponsor.textContent = '';
-  refs.en.textContent = '';
+  refs.sub.textContent = '';
   refs.card.classList.add('rolling');
-  const names = uniq(pending.map((z) => z.nameZh));
+  const names = uniq(pending.map(prizeMain));
   // 滾動期間用最長的名稱決定字級，停下來後再依抽到的獎調整。
-  sizePrize(refs.zh, widest(names) || won.nameZh);
-  await roll(refs.zh, names, won.nameZh, names.length > 1 ? 2600 : 900);
-  sizePrize(refs.zh, won.nameZh);
+  sizePrize(refs.main, widest(names) || prizeMain(won));
+  await roll(refs.main, names, prizeMain(won), names.length > 1 ? 2600 : 900);
+  sizePrize(refs.main, prizeMain(won));
   refs.card.classList.remove('rolling');
-  refs.sponsor.textContent = won.sponsor;
-  refs.en.textContent = won.nameEn;
+  refs.sponsor.textContent = sponsorText(won.sponsor);
+  refs.sub.textContent = prizeSub(won);
+  el.scene.hop();
   el.proxyInput.checked = false;
   // 最後一位抽完時彩帶放久一點；結束畫面就不再重放一次。
   const finale = remainingAfter <= 0;
@@ -541,11 +555,11 @@ async function onUndo(btn) {
   if (last.t === 'prize') {
     const z = prizes.find((x) => x.id === last.prizeId);
     const what = z ? `「${z.nameZh || ''}」` : '獎項';
-    body = `將取消「${last.name}」抽到的${what}，獎項回到待抽，畫面回到這一位的「抽我的獎」。`;
+    body = `${last.name}’s prize${z ? ` (${prizeMain(z)})` : ''} goes back into the draw, and it is their turn again.\n\n將取消「${last.name}」抽到的${what}，獎項回到待抽，畫面回到這一位的「抽我的獎」。`;
   } else {
-    body = `將取消抽出「${last.name}」，畫面回到上一步。`;
+    body = `${last.name} goes back on the list, and the screen returns to the previous step.\n\n將取消抽出「${last.name}」，畫面回到上一步。`;
   }
-  if (!(await confirmBox('復原上一步', body, '復原', true))) return;
+  if (!(await confirmBox('Undo the last step? 復原上一步', body, 'Undo 復原', true, 'Cancel 取消'))) return;
   if (busy) return;
   // 復原進行中不接受抽獎，否則新抽的那一筆可能先成立而被一起撤銷。
   busy = true;
@@ -558,7 +572,7 @@ async function onUndo(btn) {
       await settled(() => state.seq > seq
         && (last.t !== 'prize' || (!prizes.some((z) => z.id === last.prizeId && z.winnerId === last.id)
           && !people.some((p) => p.id === last.id && p.s1PrizeId === last.prizeId))));
-      toast('已復原上一步', 'ok');
+      toast('Undone. 已復原上一步', 'ok');
     }
   } finally {
     busy = false;
@@ -573,7 +587,7 @@ async function onUndo(btn) {
 const fullscreenEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
 
 function syncFullscreenLabel() {
-  if (el.full) el.full.textContent = fullscreenEl() ? '離開全螢幕' : '全螢幕';
+  if (el.full) el.full.replaceChildren(...(fullscreenEl() ? bi('Exit full screen', '離開全螢幕') : bi('Full screen', '全螢幕')));
 }
 
 // 必須在點擊事件裡直接呼叫，瀏覽器才允許進入全螢幕。
