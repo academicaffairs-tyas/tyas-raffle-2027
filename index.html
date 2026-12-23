@@ -5,11 +5,30 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Check-in 報到 | TYAS 2027</title>
+<link rel="modulepreload" href="js/store.js">
+<link rel="modulepreload" href="js/ui.js">
+<link rel="modulepreload" href="js/draw.js">
+<link rel="modulepreload" href="js/firebase-config.js">
+<link rel="modulepreload" href="js/vendor/firebase.js">
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/pages/checkin.css">
 </head>
 <body class="checkin">
-<div id="app"></div>
-<script type="module" src="js/pages/index.js"></script>
+<!-- 程式載入前先顯示的內容；index.js 開始執行後會整個換掉。 -->
+<div id="app"><div class="ck-wrap"><div class="ck-card"><div class="ck-msg" id="boot">
+<div class="zh">載入中…</div><div class="en">Loading...</div>
+</div></div></div></div>
+<script>
+  // 不是 module，舊手機也能執行：太久沒載入完成就給說明與重試，不要停在空白畫面。
+  function bootFail() {
+    var b = document.getElementById('boot');
+    if (!b) return;
+    b.innerHTML = '<div class="zh">網路不穩，請重新整理或洽報到桌</div>' +
+      '<div class="en">Slow network. Please reload, or ask at the check-in desk.</div>' +
+      '<div class="ck-actions one"><button type="button" class="btn ck-btn" onclick="location.reload()">重新整理<small>Reload</small></button></div>';
+  }
+  setTimeout(bootFail, 15000);
+</script>
+<script type="module" src="js/pages/index.js" onerror="bootFail()"></script>
 </body>
 </html>

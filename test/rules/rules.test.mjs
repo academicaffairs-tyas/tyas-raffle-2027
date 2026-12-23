@@ -237,6 +237,12 @@ describe('自助報到（未登入）', () => {
     await denied(getDocs(anon.col('checkins')), 'list checkins');
   });
 
+  it('報到碼不對的文件 ID 讀不到（包含沒有報到碼時報到桌用的 desk_ 開頭）', async () => {
+    await ownerSet('checkins/desk_p001', { pid: 'p001', by: 'desk' });
+    await denied(getDoc(anon.doc('checkins/desk_p001')), 'get desk_ checkin');
+    await denied(getDoc(anon.doc('checkins/WRONG_p001')), 'get wrong code');
+  });
+
   // 報到碼若是空字串，'_p001' 這種不含報到碼的 ID 就會通過，等於不用掃 QR 也能報到。
   it('報到碼被設成空字串時，不應該讓沒有報到碼的人報到', async () => {
     await ownerSet('config/secret', { checkinCode: '' });

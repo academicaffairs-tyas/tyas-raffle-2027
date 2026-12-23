@@ -1,10 +1,10 @@
 // 第二階段：尾牙抽獎畫面（投影用）。長官按抽獎鍵，其餘由操作人員處理。
 // 原則：先寫入資料庫成功，才開始動畫；動畫期間不重畫，結束後再依最新快照重畫。
 import {
-  watchPublic, watchState, watchPeople, watchPrizes, watchCheckins, s2Draw, s2Void, s2Undo,
+  watchPublic, watchState, watchPeople, watchPrizes, watchCheckins, watchConnection, s2Draw, s2Void, s2Undo,
 } from '../store.js';
 import { h, confirmBox, run, toast, requireAdmin, roll, sound, confetti, fitText, watchError } from '../ui.js';
-import { s2Pool, pendingQueue, drawnList, batchMax, prizeKey } from '../draw.js';
+import { s2Pool, pendingQueue, drawnList, batchMax, prizeKey, tableZh } from '../draw.js';
 
 const NBSP = '\u00a0';
 
@@ -12,12 +12,12 @@ const NBSP = '\u00a0';
 const data = { pub: null, state: null, people: null, prizes: null, checkins: null };
 
 let view = 'READY'; // READY：等待抽獎；SHOWING：得獎者停在畫面上
-let shown = []; // SHOWING 時畫面上的得獎紀錄：{ prizeId, winnerId, name, table, prize, confirmed }
+let shown = []; // SHOWING 時畫面上的得獎紀錄：{ prizeId, winnerId, name, table, prize, rev, confirmed }
 let n = 1; // 一次抽出幾名
 let frontKey = ''; // 佇列最前面那種獎的 prizeKey，換獎時把 n 歸回 1
 let busy = false; // 寫入或動畫進行中：不重畫、不接受其他操作
 let armAt = 0; // 回到 READY 後短暫停用抽獎鍵，避免連點「下一個」時誤抽
-let watchFailed = false;
+let connected = false; // 是否收得到伺服器的即時資料
 
 const H = {}; // 外框上固定存在的元素
 const L = {}; // 載入中
@@ -106,10 +106,9 @@ function renderHead() {
 }
 
 function updateConn() {
-  const offline = !navigator.onLine || watchFailed;
-  const on = !offline && loaded();
+  const on = navigator.onLine && connected && loaded();
   H.dot.classList.toggle('on', on);
-  H.conn.textContent = on ? '已連線' : offline ? '離線' : '連線中';
+  H.conn.textContent = on ? '已連線' : !navigator.onLine ? '離線' : loaded() ? '連線中斷，重新連線中' : '連線中';
 }
 
 function renderFoot(d) {
@@ -136,7 +135,7 @@ function renderSide(d) {
     return;
   }
   H.list.replaceChildren(...drawn.map((z) => h('div', { class: 'side-item' },
-    h('div', { class: 'n' }, z.winnerName || '', z.winnerTable ? h('span', { class: 'tag' }, `${z.winnerTable} 桌`) : null),
+    h('div', { class: 'n' }, z.winnerName || '', z.winnerTable ? h('span', { class: 'tag' }, tableZh(z.winnerTable)) : null),
     h('div', { class: 'z' }, (z.sponsor ? z.sponsor + '｜' : '') + (z.nameZh || '')))));
   H.list.scrollTop = 0;
 }
@@ -232,18 +231,52 @@ function buildShow(items, waiting) {
     const name = h('div', { class: waiting ? 's2-rollname' : 'w-name' }, waiting ? NBSP : it.name);
     const el = h('div', { class: waiting ? 's2-slot' : 'winner' },
       single ? h('div', { class: 's2-namebox' }, name) : name,
-      it.table ? h('div', { class: 'w-table' }, `${it.table} 桌 / Table ${it.table}`) : null,
+      it.table ? h('div', { class: 'w-table' }, `${tableZh(it.table)} / Table ${it.table}`) : null,
       h('button', { type: 'button', class: 'btn small', onclick: (e) => onVoid(it, e.currentTarget) }, '不在場，重抽'));
     return { it, el, name };
   });
   const el = h('div', { class: 'stage-center s2-show' + (waiting ? ' s2-anim' : '') },
     h('div', { class: 'eyebrow' }, waiting ? zhEn('抽獎中', 'Drawing') : zhEn('恭喜得獎', 'Congratulations')),
     card.el,
-    h('div', { class: 'winners ' + (single ? 'single' : 'many') + (items.length > 8 ? ' dense' : '') + (items.length > 18 ? ' tight' : '') },
-      slots.map((s) => s.el)),
+    h('div', {
+      class: 'winners ' + (single ? 'single' : 'many') + (items.length > 8 ? ' dense' : ''),
+      style: single ? null : `--cols: ${colsFor(items.length)}`,
+    }, slots.map((s) => s.el)),
     h('div', { class: 'cta-row' },
       h('button', { type: 'button', class: 'cta secondary', onclick: onNext }, h('span', null, '下一個'), h('small', null, 'Next'))));
   return { el, slots, single };
+}
+
+/** 一次抽多名時每列放幾位：盡量排成整齊的兩三列。 */
+function colsFor(count) {
+  if (count <= 3) return count;
+  if (count === 4) return 4;
+  if (count <= 6) return 3;
+  if (count <= 8) return 4;
+  if (count <= 15) return 5;
+  if (count <= 24) return 6;
+  return 8;
+}
+
+/**
+ * 多位得獎者：先縮小單字比格子寬的名字，再整體縮小到一頁放得下。
+ * 投影時沒有人會去捲動畫面，每一位都必須直接看得到。
+ */
+function fitMany(root, names) {
+  const box = root.querySelector('.winners.many');
+  if (!box || !box.clientWidth) return;
+  for (let scale = 1; scale >= 0.4; scale -= 0.06) {
+    box.style.setProperty('--s', scale.toFixed(2));
+    for (const el of names) {
+      el.style.fontSize = '';
+      let size = parseFloat(getComputedStyle(el).fontSize);
+      while (size > 14 && el.scrollWidth > el.clientWidth) {
+        size -= 1;
+        el.style.fontSize = size + 'px';
+      }
+    }
+    if (box.scrollHeight <= box.clientHeight + 1) return;
+  }
 }
 
 /** 單一得獎者的名字：不換行，縮放到剛好塞進框內。元素必須已經在畫面上才量得到寬度。 */
@@ -254,7 +287,9 @@ function fitBig(el) {
 }
 
 function fitShown() {
-  if (S && S.single && S.el.isConnected) fitBig(S.slots[0].name);
+  if (!S || !S.el.isConnected) return;
+  if (S.single) fitBig(S.slots[0].name);
+  else fitMany(S.el, S.slots.map((x) => x.name));
 }
 
 /**
@@ -272,8 +307,9 @@ function syncShown(prizes) {
       it.table = z.winnerTable || '';
       return true;
     }
-    // 交易已成功但監聽還沒送到這一筆：先用交易回傳的結果顯示（那已經是寫入成功的資料）。
-    return !it.confirmed && !!z && z.status === 'pending';
+    // 快照比這次抽獎還舊（監聽還沒跟上）：先用交易回傳的結果顯示，那已經是寫入成功的資料。
+    // rev 已經跟上卻不是這位得獎，代表被作廢或復原了，不能再留在畫面上。
+    return !it.confirmed && !!z && (z.rev || 0) < it.rev;
   });
 }
 
@@ -282,6 +318,9 @@ function leaveShow() {
   shown = [];
   S = null;
   showSig = '';
+  // 畫面換回抽獎鍵的瞬間先停用一下：得獎畫面可能是被別台裝置收回的，避免正要按「下一個」時誤抽。
+  armAt = performance.now() + 600;
+  setTimeout(render, 620);
 }
 
 function renderShow() {
@@ -371,6 +410,17 @@ async function animate(items, names) {
     fitBig(s.name);
     return;
   }
+  // 先用真正的名字量好字級與高度再清掉（同一個畫格內完成，不會閃現），名字落定時版面才不會跳動。
+  for (const s of A.slots) {
+    s.name.className = 'w-name';
+    s.name.textContent = s.it.name;
+  }
+  fitMany(A.el, A.slots.map((s) => s.name));
+  for (const s of A.slots) {
+    s.name.style.minHeight = s.name.offsetHeight + 'px';
+    s.name.className = 's2-rollname';
+    s.name.textContent = NBSP;
+  }
   // 每位約 0.9 秒；人數多時縮短，整段不超過 8 秒左右。
   const ms = Math.max(350, Math.min(900, Math.round(8000 / items.length)));
   for (const s of A.slots) {
@@ -400,18 +450,27 @@ async function onDraw() {
   }
   const items = results.map((r) => ({
     prizeId: r.prize.id, winnerId: r.person.id, name: r.person.name || '', table: r.person.table || '',
-    prize: r.prize, confirmed: false,
+    prize: r.prize, rev: r.rev, confirmed: false,
   }));
+  // 動畫期間也持續比對：若這次抽獎在動畫中被復原或作廢，最後不能宣布一個沒有紀錄的得獎者。
+  shown = items;
+  syncShown(data.prizes);
   try {
     await animate(items, d.pool.map((p) => p.name));
   } catch (e) {
     console.error(e); // 動畫出錯不影響已寫入的結果，照樣顯示得獎者
   }
-  shown = items;
+  busy = false;
+  syncShown(data.prizes);
+  if (!shown.length) {
+    leaveShow();
+    render();
+    toast('這次抽獎剛剛已經從其他裝置復原或作廢，沒有得獎者', 'error');
+    return;
+  }
   view = 'SHOWING';
   S = null;
   showSig = '';
-  busy = false;
   render();
   confetti();
   sound.win();
@@ -420,8 +479,6 @@ async function onDraw() {
 function onNext() {
   if (busy) return;
   leaveShow();
-  armAt = performance.now() + 400;
-  setTimeout(render, 420);
   render();
 }
 
@@ -439,10 +496,9 @@ async function onVoid(it, btn) {
     render();
     return;
   }
-  const done = await run(btn, async () => {
-    await s2Void(it.prizeId);
-    return true;
-  });
+  busy = true;
+  const done = await run(btn, () => s2Void(it.prizeId, it.winnerId));
+  busy = false;
   if (done) {
     shown = shown.filter((x) => x.prizeId !== it.prizeId);
     toast(`已作廢，${it.name} 標記為離場，獎項回到待抽`, 'ok');
@@ -454,6 +510,7 @@ async function onUndo(btn) {
   if (busy) return;
   const history = data.state ? data.state.s2.history : [];
   const last = history[history.length - 1];
+  const seq = data.state ? data.state.seq : 0; // 視窗打開當下的版本；確認時若已經不同，store 會拒絕執行
   if (!last) {
     toast('沒有可以復原的抽獎');
     return;
@@ -468,10 +525,10 @@ async function onUndo(btn) {
     : '最近一次抽獎的結果已經全部作廢，復原後名單與獎項不會有變動。';
   const ok = await confirmBox('復原上一筆抽獎？', body, '復原', true);
   if (!ok || busy) return;
-  const done = await run(btn, async () => {
-    await s2Undo();
-    return true;
-  });
+  // 復原進行中不接受抽獎，否則新抽的那一筆可能先成立而被一起撤銷。
+  busy = true;
+  const done = await run(btn, () => s2Undo(seq));
+  busy = false;
   if (done) {
     leaveShow();
     toast('已復原上一筆抽獎', 'ok');
@@ -505,14 +562,18 @@ function start() {
   buildShell();
   const on = (key) => (value) => {
     data[key] = value;
-    watchFailed = false;
+    if (key === 'prizes' && busy && shown.length) syncShown(value);
     render();
   };
   const onError = (e) => {
-    watchFailed = true;
+    connected = false;
     updateConn();
     watchError(e);
   };
+  watchConnection((ok) => {
+    connected = ok;
+    updateConn();
+  });
   watchPublic(on('pub'), onError);
   watchState(on('state'), onError);
   watchPeople(on('people'), onError);

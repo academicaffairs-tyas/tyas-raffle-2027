@@ -1,7 +1,7 @@
 // 後台入口：登入後監聽所有資料，依分頁顯示。各分頁的表單只建立一次，快照進來時只重畫清單與統計。
 import { h, requireAdmin, logoutButton, watchError } from '../ui.js';
 import {
-  watchPublic, watchSecret, watchState, watchPeople, watchPrizes, watchCheckins, watchLog,
+  watchPublic, watchSecret, watchState, watchPeople, watchPrizes, watchCheckins, watchLog, watchConnection,
 } from '../store.js';
 import { data } from './admin/common.js';
 import * as overview from './admin/overview.js';
@@ -23,6 +23,7 @@ let active = 'overview';
 let queued = false;
 let testBadge;
 let loading;
+let offline;
 
 function tabFromHash() {
   const id = location.hash.replace(/^#/, '');
@@ -32,7 +33,8 @@ function tabFromHash() {
 function start() {
   const root = document.getElementById('app');
   testBadge = h('span', { class: 'badge test', id: 'testBadge', hidden: true }, '測試模式');
-  const head = h('header', { class: 'panel-head' }, h('h1', null, '抽獎後台'), testBadge, logoutButton());
+  offline = h('span', { class: 'badge bad', id: 'offlineBadge', hidden: true }, '連線中斷，資料可能不是最新');
+  const head = h('header', { class: 'panel-head' }, h('h1', null, '抽獎後台'), offline, testBadge, logoutButton());
   const nav = h('nav', { class: 'tabs', role: 'tablist' }, TABS.map((t) => {
     t.button = h('button', {
       class: 'tab', type: 'button', role: 'tab', dataset: { tab: t.id },
@@ -53,6 +55,10 @@ function start() {
     loaded.add(key);
     schedule();
   };
+  watchConnection((ok) => {
+    data.online = ok;
+    offline.hidden = ok || !ready();
+  });
   watchPublic(on('pub'), watchError);
   watchSecret(on('secret'), watchError);
   watchState(on('state'), watchError);

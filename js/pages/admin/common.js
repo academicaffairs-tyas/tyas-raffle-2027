@@ -1,10 +1,11 @@
 // 後台各分頁共用：最新資料快照、清單同步、寫入包裝、需要密碼的對話框、獎項共用對話框。
 import { h, run, toast, errText, dialog, confirmBox } from '../../ui.js';
 import { AppError, editPrize, deletePrize, importPrizes, reauth } from '../../store.js';
-import { prizeKey, cashNames, money, parseTable, mapPrizeRows } from '../../draw.js';
+import { prizeKey, cashNames, money, parseTable, mapPrizeRows, planPrizeImport } from '../../draw.js';
 
 /** 各個 watch 的最新快照。事件處理一律在觸發當下讀這裡，不要用畫面建立時留下的舊資料。 */
 export const data = {
+  online: false,
   pub: null,
   secret: {},
   state: null,
@@ -93,21 +94,20 @@ export function syncList(container, items, { key, sig, build, empty }) {
 
 const SLOW_MS = 8000;
 
+const OFFLINE = '目前連線中斷，畫面可能不是最新資料，這個動作沒有執行。請等連線恢復後再試。';
+
 /**
- * 執行一個寫入動作。成功回傳 { value }，失敗回傳 null（run 已經顯示「沒有被記錄」）。
- * 離線時 Firestore 的一般寫入不會失敗而是一直等待，所以超過幾秒就先說明狀況，避免使用者以為當掉而重複按。
+ * 執行一個寫入動作。成功回傳 { value }，失敗回傳 null（已經顯示原因）。
+ * 斷線時直接拒絕：一般寫入在離線時會排隊，等連上才送出，那時很可能已經蓋掉別台裝置的新資料。
  */
 export async function act(btn, fn, okMsg) {
-  const slow = setTimeout(() => {
-    toast('連線較慢或已中斷，這個動作還沒有送達伺服器。恢復連線後會自動送出，請不要重複操作。', 'info', 9000);
-  }, SLOW_MS);
-  try {
-    const res = await run(btn, async () => ({ value: await fn() }));
-    if (res && okMsg) toast(okMsg, 'ok');
-    return res || null;
-  } finally {
-    clearTimeout(slow);
+  if (!data.online) {
+    toast(OFFLINE, 'error');
+    return null;
   }
+  const res = await run(btn, async () => ({ value: await fn() }));
+  if (res && okMsg) toast(typeof okMsg === 'function' ? okMsg(res.value) : okMsg, 'ok');
+  return res || null;
 }
 
 /** 勾選框的寫入：沒寫成功就把勾選改回去，畫面不會留下沒有被記錄的狀態。 */
@@ -151,11 +151,12 @@ export function modal({ title, body, content, okText = '確定', cancelText = '�
       msg.textContent = '';
       // 離線時一般寫入不會失敗而是一直等待：說明狀況並讓使用者可以先關閉，不要卡在這個視窗。
       const slow = setTimeout(() => {
-        msg.textContent = '連線較慢或已中斷，還在等待伺服器回應。恢復連線後會自動完成；也可以先關閉這個視窗，請不要重複操作。';
+        msg.textContent = '連線較慢或已中斷，還在等待伺服器回應。也可以先關閉這個視窗，請不要重複操作，稍後確認結果。';
         cancel.textContent = '關閉';
         cancel.disabled = false;
       }, SLOW_MS);
       try {
+        if (!data.online) throw new AppError(OFFLINE);
         const val = await submit(form);
         busy = false;
         if (closed) toast('剛才等待中的動作已經完成。', 'ok');
@@ -243,17 +244,14 @@ export async function editPrizeDialog(stage, id, btn) {
         : []),
     ],
     okText: '儲存',
+    validate: (v) => {
+      if (!v.nameZh) return '請輸入獎項名稱（中文）。';
+      const a = Number(v.amount || 0);
+      return Number.isFinite(a) && a >= 0 ? '' : '金額必須是 0 或正數。';
+    },
   });
   if (!r) return;
   const amount = Number(r.amount || 0);
-  if (!r.nameZh) {
-    toast('沒有儲存：請輸入獎項名稱。', 'error');
-    return;
-  }
-  if (!Number.isFinite(amount) || amount < 0) {
-    toast('沒有儲存：金額必須是 0 或正數。', 'error');
-    return;
-  }
   const patch = { sponsor: r.sponsor, nameZh: r.nameZh, nameEn: r.nameEn, amount };
   const namesKept = r.nameZh === (z.nameZh || '') && r.nameEn === (z.nameEn || '');
   if (isCash && namesKept && amount > 0 && amount !== z.amount) Object.assign(patch, cashNames(amount));
@@ -284,23 +282,11 @@ export async function deletePrizeDialog(stage, id, btn) {
   await act(btn, () => eachPrize(targets, (t) => deletePrize(stage, t.id)), `已刪除 ${targets.length} 個獎項。`);
 }
 
-/** 同一批貼上的資料裡若有內容完全相同的列，先合併數量；否則匯入時會被當成重複而少算。 */
-function mergeSameRows(rows) {
-  const map = new Map();
-  for (const r of rows) {
-    const k = [r.sponsor, r.nameZh, r.nameEn, r.amount].join('|');
-    const old = map.get(k);
-    if (old) old.qty += r.qty;
-    else map.set(k, { ...r });
-  }
-  return [...map.values()];
-}
-
 const PRIZE_IMPORT_HELP = [
   '從試算表選取含標題列的範圍，複製後貼在下面。欄位依標題對應，順序不拘：',
   'Sponsor／贊助、Item Name CN／獎項、Item Name EN／英文、Amount／金額、Qty／數量。',
   '只有金額沒有名稱的列會當成現金獎；沒有數量欄時每列算 1 個。',
-  '重複匯入相同的列不會增加獎項（系統以內容辨識），所以補貼或誤按兩次都不會多出來。',
+  '系統會比對目前已有的相同獎項（含手動新增與已抽出的），只補上不足的數量，所以重複匯入不會多出來。',
 ].join('\n');
 
 /** 貼上匯入獎項。positions 有給時讓使用者選位置，否則一律排到最後。 */
@@ -321,19 +307,21 @@ export async function importPrizeDialog(stage, positions) {
     text = r.text;
     position = r.position || 'end';
     const parsed = mapPrizeRows(parseTable(text));
-    const rows = mergeSameRows(parsed.rows);
+    const { rows } = parsed;
+    const list = () => data['prizes' + stage];
     if (!rows.length) {
       toast('沒有匯入：' + (parsed.errors[0] || '找不到可以匯入的資料。'), 'error');
       continue;
     }
     const total = rows.reduce((n, x) => n + x.qty, 0);
+    const plan = planPrizeImport(stage, list(), rows);
     const errs = parsed.errors.length
       ? `\n\n有 ${parsed.errors.length} 列會被略過：\n` + parsed.errors.slice(0, 8).join('\n') + (parsed.errors.length > 8 ? '\n（其餘省略）' : '')
       : '';
     const where = positions ? `\n位置：${(positions.find(([v]) => v === position) || ['', ''])[1]}` : '';
-    const ok = await confirmBox('確認匯入獎項', `讀到 ${rows.length} 種獎項，合計 ${total} 個。${where}\n已經匯入過的相同獎項會自動略過。${errs}`, '匯入');
+    const ok = await confirmBox('確認匯入獎項', `讀到 ${rows.length} 列，合計 ${total} 個。\n將新增 ${plan.adds.length} 個，略過 ${plan.skipped} 個已經存在的相同獎項。${where}${errs}`, '匯入');
     if (!ok) continue;
-    const res = await act(null, () => importPrizes(stage, data['prizes' + stage], rows, position));
+    const res = await act(null, () => importPrizes(stage, list(), rows, position));
     if (res) {
       const { added, skipped } = res.value;
       toast(`已新增 ${added} 個獎項` + (skipped ? `，略過 ${skipped} 個已經存在的獎項。` : '。'), added ? 'ok' : 'info');

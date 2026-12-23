@@ -45,7 +45,13 @@ service cloud.firestore {
 
     // 報到紀錄。文件 ID 必須是「報到碼_名單ID」，所以沒有 QR 上的報到碼就無法報到。
     match /checkins/{docId} {
-      allow get: if true;
+      function hasCode(id) {
+        return secretConfig().checkinCode is string
+          && secretConfig().checkinCode.size() >= 4
+          && id.split('_')[0] == secretConfig().checkinCode;
+      }
+      // 只有拿到目前報到碼的人才能查「某個人是否已報到」，其他一律讀不到。
+      allow get: if isAdmin() || hasCode(docId);
       allow list, update, delete: if isAdmin();
       allow create: if isAdmin() || (
         publicConfig().checkinOpen == true

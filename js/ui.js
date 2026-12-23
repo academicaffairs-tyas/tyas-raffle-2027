@@ -26,7 +26,7 @@ export function errText(e) {
   const code = e && e.code ? String(e.code) : '';
   if (code.includes('permission-denied')) return '沒有權限執行這個動作（請確認已用管理員帳號登入）';
   if (code.includes('unavailable') || code.includes('network') || code.includes('deadline')) {
-    return '網路連線有問題，這個動作沒有被記錄，請再試一次';
+    return '網路連線有問題，無法確認這個動作是否完成。請先看畫面目前的狀態，再決定要不要重試';
   }
   if (code.includes('wrong-password') || code.includes('invalid-credential') || code.includes('user-not-found')) {
     return '帳號或密碼不正確';
@@ -50,9 +50,9 @@ export function toast(msg, kind = 'info', ms = 4000) {
 export async function run(btn, fn) {
   if (btn && btn.disabled) return undefined;
   if (btn) btn.disabled = true;
-  // 離線時 Firestore 的一般寫入不會失敗，只會一直排隊；超過 8 秒就明講，避免畫面看起來卡住。
+  // 離線時一般寫入會排隊、抽獎類會重試，兩者都不會馬上失敗；超過 8 秒就說明狀況，避免重複按。
   const slow = setTimeout(() => {
-    toast('這個動作還沒有送達伺服器（網路不穩）。連線恢復後會自動送出，請先確認網路。', 'error');
+    toast('連線較慢，還在等待伺服器確認。請先不要重複操作，結果出來後畫面會更新。', 'error');
   }, 8000);
   try {
     return await fn();
@@ -71,10 +71,12 @@ export async function run(btn, fn) {
 /**
  * 對話框。fields：[{ name, label, type, value, options, placeholder }]。
  * 按確定回傳 { name: value }（沒有欄位時回傳 {}），取消回傳 null。
+ * validate(values)：回傳錯誤訊息時顯示在框內、不關閉，已經輸入的內容不會不見。
  */
-export function dialog({ title, body, fields = [], okText = '確定', cancelText = '取消', danger = false }) {
+export function dialog({ title, body, fields = [], okText = '確定', cancelText = '取消', danger = false, validate = null }) {
   return new Promise((resolve) => {
     const inputs = {};
+    const msg = h('p', { class: 'dialog-error error-text', role: 'alert', hidden: true });
     const form = h('form', { class: 'dialog' },
       h('h3', null, title),
       body ? h('p', { class: 'dialog-body' }, body) : null,
@@ -97,6 +99,7 @@ export function dialog({ title, body, fields = [], okText = '確定', cancelText
         return h('label', { class: f.type === 'checkbox' ? 'field check' : 'field' },
           f.type === 'checkbox' ? [input, h('span', null, f.label)] : [h('span', null, f.label), input]);
       }),
+      msg,
       h('div', { class: 'dialog-actions' },
         h('button', { type: 'button', class: 'btn ghost', onclick: () => close(null) }, cancelText),
         h('button', { type: 'submit', class: 'btn ' + (danger ? 'danger' : 'primary') }, okText)),
@@ -109,7 +112,17 @@ export function dialog({ title, body, fields = [], okText = '確定', cancelText
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const out = {};
-      for (const [k, el] of Object.entries(inputs)) out[k] = el.type === 'checkbox' ? el.checked : el.value.trim();
+      for (const [k, el] of Object.entries(inputs)) {
+        // 貼上的表格不能整段 trim：第一格標題若是空的，開頭的 Tab 會被吃掉，整列標題就往左錯一欄。
+        if (el.type === 'checkbox') out[k] = el.checked;
+        else out[k] = el.tagName === 'TEXTAREA' ? el.value.replace(/^\n+|\s+$/g, '') : el.value.trim();
+      }
+      const bad = validate ? validate(out) : '';
+      if (bad) {
+        msg.textContent = bad;
+        msg.hidden = false;
+        return;
+      }
       close(out);
     });
     overlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(null); });
@@ -160,22 +173,50 @@ export function requireAdmin(onReady) {
     document.body.append(overlay);
     email.focus();
   };
+  const wait = (title, body, withRetry) => {
+    if (overlay) overlay.remove();
+    overlay = h('div', { class: 'overlay solid', id: 'authWait' }, h('div', { class: 'dialog' },
+      h('h3', null, title), body ? h('p', { class: 'dialog-body' }, body) : null,
+      withRetry ? h('div', { class: 'dialog-actions' }, h('button', { type: 'button', class: 'btn primary', onclick: () => location.reload() }, '重新整理')) : null));
+    document.body.append(overlay);
+  };
+  wait('載入中…', '');
+  let latest = 0;
+  let notice = '';
   onAuth(async (user) => {
+    const turn = ++latest;
     if (!user) {
       if (started) location.reload();
-      else show('');
+      else show(notice);
+      notice = '';
       return;
     }
-    if (await isAdmin(user)) {
+    // 讀不到管理員名單時（網路問題）保留登入狀態並自動重試，不要登出：現場的人不一定知道密碼。
+    for (;;) {
+      let ok;
+      try {
+        ok = await isAdmin(user);
+      } catch (e) {
+        console.warn(e);
+        if (turn !== latest) return;
+        if (!started) wait('連線中，暫時無法確認管理員身分', '請確認網路。連線恢復後會自動繼續，不需要重新登入。', true);
+        await new Promise((r) => setTimeout(r, 3000));
+        if (turn !== latest) return;
+        continue;
+      }
+      if (turn !== latest) return;
+      if (!ok) {
+        notice = '這個帳號不在管理員名單內。';
+        await signOut();
+        return;
+      }
       if (overlay) overlay.remove();
       overlay = null;
       if (!started) {
         started = true;
         onReady(user);
       }
-    } else {
-      await signOut();
-      show('這個帳號不在管理員名單內。');
+      return;
     }
   });
 }

@@ -1,7 +1,7 @@
 // 第一階段：接龍抽獎畫面（接投影，一台主機操作，老師上前按按鈕）。
 // 原則：先寫入資料庫成功，才播放動畫；動畫只是把已經成立的結果演出來。
 import {
-  watchPublic, watchState, watchPeople, watchPrizes,
+  watchPublic, watchState, watchPeople, watchPrizes, watchConnection,
   s1PickPerson, s1PickPrize, s1Undo,
 } from '../store.js';
 import {
@@ -20,14 +20,16 @@ let prizes = null;
 
 // ---------- 畫面狀態 ----------
 let busy = false;            // 寫入或動畫進行中：不重畫，等動畫結束再依最新資料重畫
-let flowing = false;         // 是否收得到即時資料
+let connected = false;       // 是否收得到伺服器的即時資料
 let renderTimer = 0;
 let lastCenterKey = null;    // 內容沒變就不重建，避免閃爍
 let lastSideKey = null;
-let prevStep = null;         // 用來判斷是否「剛進入」結束畫面
+let prevKind = null;         // 用來判斷是否「剛進入」結束畫面
 let skipDoneConfetti = false;
 let coolUntil = 0;
 let lastWon = null;          // 剛抽出的獎（三個集合的快照不一定同時到，先用這份補上）
+let committed = null;        // 已寫入成功、但即時資料還沒跟上時要維持的畫面：{ seq, model }
+let current = null;          // 目前畫面上的 model
 let proxyFor = null;         // 代抽勾選是給哪一位的；換人就清掉
 let fitList = [];            // 需要自動縮放字級的元素
 const waiters = [];
@@ -39,10 +41,11 @@ requireAdmin(start);
 function start() {
   buildShell();
   const onErr = (e) => {
-    flowing = false;
+    connected = false;
     setConn();
     watchError(e);
   };
+  watchConnection((on) => { connected = on; setConn(); });
   watchPublic((d) => { pub = d; onData(); }, onErr);
   watchState((d) => { state = d; onData(); }, onErr);
   watchPeople((d) => { people = d; onData(); }, onErr);
@@ -55,8 +58,6 @@ function start() {
 }
 
 function onData() {
-  flowing = true;
-  setConn();
   flushWaiters();
   schedule();
 }
@@ -113,9 +114,9 @@ function buildShell() {
 
 function setConn() {
   if (!el.dot) return;
-  const on = flowing && navigator.onLine;
+  const on = connected && navigator.onLine;
   el.dot.classList.toggle('on', on);
-  el.connText.textContent = on ? '已連線' : (navigator.onLine ? '連線中' : '離線');
+  el.connText.textContent = on ? '已連線' : (navigator.onLine ? '連線中斷，重新連線中' : '離線');
 }
 
 // ---------- 小元件 ----------
@@ -260,8 +261,19 @@ function wonPrize(personId) {
   return z ? { sponsor: z.sponsor || '', nameZh: z.nameZh || '', nameEn: z.nameEn || '', proxy: !!z.proxy } : null;
 }
 
+/** 顯示用的姓名以名單為準，抽獎途中改名也會跟著更新。 */
+function currentName(s1) {
+  const p = people.find((x) => x.id === s1.currentId);
+  return (p && p.name) || s1.currentName || '';
+}
+
 /** 把目前資料整理成「要畫什麼」。內容相同就不必重建畫面。 */
 function centerModel() {
+  // 剛寫入成功但即時資料還沒跟上：維持已經公布的畫面，不要跳回上一步。
+  if (committed) {
+    if (state.seq < committed.seq) return committed.model;
+    committed = null;
+  }
   const s1 = state.s1;
   const staff = people.filter((p) => p.s1);
   const pending = prizes.filter((z) => z.status === 'pending');
@@ -275,27 +287,27 @@ function centerModel() {
     };
   }
   if (s1.step === 'PRIZE') {
-    return { kind: 'PRIZE', id: s1.currentId, name: s1.currentName || '', by: s1.pickedBy || '', can: pending.length > 0 };
+    return { kind: 'PRIZE', id: s1.currentId, name: currentName(s1), by: s1.pickedBy || '', can: pending.length > 0 };
   }
+  // PERSON 與 DONE 由「還有沒有人沒抽」決定：結束後才補上的人可以直接接著抽。
   const prize = wonPrize(s1.currentId);
-  if (s1.step === 'PERSON') {
-    return {
-      kind: 'PERSON', id: s1.currentId, name: s1.currentName || '', prize,
-      can: s1Candidates(people, s1.currentId).length > 0,
-    };
-  }
-  return { kind: 'DONE', id: s1.currentId, name: s1.currentName || '', prize };
+  const waiting = s1Remaining(people).length;
+  if (!waiting) return { kind: 'DONE', id: s1.currentId, name: currentName(s1), prize };
+  return {
+    kind: 'PERSON', id: s1.currentId, name: currentName(s1), prize, waiting, noPrize: !pending.length,
+    can: pending.length > 0 && s1Candidates(people, s1.currentId).length > 0,
+  };
 }
 
 function renderCenter() {
-  const step = state.s1.step;
+  const model = centerModel();
   // 只有從別的步驟「進入」結束畫面時才放彩帶；重新整理停在結束畫面不重放。
-  if (step === 'DONE' && prevStep && prevStep !== 'DONE' && !skipDoneConfetti) {
+  if (model.kind === 'DONE' && prevKind && prevKind !== 'DONE' && !skipDoneConfetti) {
     confetti(6000);
     sound.win();
   }
-  prevStep = step;
-  const model = centerModel();
+  prevKind = model.kind;
+  current = model;
   const key = JSON.stringify(model);
   if (key === lastCenterKey) return;
   lastCenterKey = key;
@@ -382,7 +394,9 @@ function draw(m, anim) {
       pc.card,
       m.prize && m.prize.proxy ? h('div', { class: 'subline' }, '代抽，獎項會轉交本人 / Drawn by proxy') : null,
       btn,
-      m.can || anim ? null : hint('名單上已經沒有其他人可以抽了。請到後台確認名單與獎項數量。'),
+      m.can || anim ? null : hint(m.noPrize
+        ? `還有 ${m.waiting} 位沒抽，但獎項已經用完。請到後台新增第一階段獎項，這裡會自動更新。`
+        : '名單上已經沒有其他人可以抽了。請到後台確認名單與獎項數量。'),
     ];
   } else {
     const nb = m.name ? nameBox(m.name, 'small') : null;
@@ -423,12 +437,11 @@ async function act(btn, commit, animate) {
   // 網路慢時讓現場知道已經按到了，不要再按。
   const slow = setTimeout(() => { if (small) small.textContent = '記錄中，請稍候 / Saving'; }, 700);
   try {
-    const seq0 = state.seq;
     const res = await run(btn, commit);
     clearTimeout(slow);
     if (res !== undefined) {
       ok = true;
-      await animate(res, seq0);
+      await animate(res);
     }
   } catch (e) {
     console.error(e);
@@ -446,14 +459,14 @@ async function act(btn, commit, animate) {
 
 function onOpen(btn) {
   const candidates = s1Candidates(people, null);
-  const by = pub.opener || '開抽人';
-  act(btn, () => s1PickPerson(candidates, by), (pick, seq0) => animatePerson(pick, candidates, by, seq0));
+  const by = pub.opener || '';
+  act(btn, () => s1PickPerson(candidates, by), (pick) => animatePerson(pick, candidates, by));
 }
 
 function onNext(btn) {
-  const candidates = s1Candidates(people, state.s1.currentId);
-  const by = state.s1.currentName || '';
-  act(btn, () => s1PickPerson(candidates, by), (pick, seq0) => animatePerson(pick, candidates, by, seq0));
+  const candidates = s1Candidates(people, current.id);
+  const by = current.name || '';
+  act(btn, () => s1PickPerson(candidates, by), (pick) => animatePerson(pick, candidates, by));
 }
 
 function onPrize(btn) {
@@ -461,12 +474,14 @@ function onPrize(btn) {
   const remainingAfter = s1Remaining(people).length - 1;
   const proxy = el.proxyInput.checked;
   act(btn, () => s1PickPrize(pending, remainingAfter, proxy),
-    (res, seq0) => animatePrize(res, pending, remainingAfter, proxy, seq0));
+    (res) => animatePrize(res, pending, remainingAfter, proxy));
 }
 
 /** 已抽出下一位：姓名滾動後停在這一位。 */
-async function animatePerson(pick, candidates, by, seq0) {
-  const refs = draw({ kind: 'PRIZE', id: pick.id, name: pick.name, by, can: true }, true);
+async function animatePerson(pick, candidates, by) {
+  const model = { kind: 'PRIZE', id: pick.id, name: pick.name, by, can: true };
+  committed = { seq: pick.seq, model };
+  const refs = draw(model, true);
   const names = uniq(candidates.map((p) => p.name));
   // 先用最寬的名字決定字級，滾動時才不會有名字被切掉。
   refs.name.textContent = widest(names) || pick.name;
@@ -474,14 +489,20 @@ async function animatePerson(pick, candidates, by, seq0) {
   await roll(refs.name, names, pick.name, names.length > 1 ? 2600 : 900);
   fit(refs.name);
   sound.pick();
-  await settled(() => state.seq > seq0);
+  await settled(() => state.seq >= pick.seq);
 }
 
 /** 已抽出獎項：獎項名稱滾動後停在抽到的獎。 */
-async function animatePrize(res, pending, remainingAfter, proxy, seq0) {
+async function animatePrize(res, pending, remainingAfter, proxy) {
   const { prize, person } = res;
   const won = { sponsor: prize.sponsor || '', nameZh: prize.nameZh || '', nameEn: prize.nameEn || '', proxy };
   lastWon = { personId: person.id, prize: won };
+  committed = {
+    seq: res.seq,
+    model: remainingAfter <= 0
+      ? { kind: 'DONE', id: person.id, name: person.name, prize: won }
+      : { kind: 'PERSON', id: person.id, name: person.name, prize: won, waiting: remainingAfter, noPrize: pending.length <= 1, can: pending.length > 1 },
+  };
   const refs = draw({ kind: 'PERSON', id: person.id, name: person.name, prize: won, can: true }, true);
   refs.sponsor.textContent = '';
   refs.en.textContent = '';
@@ -496,20 +517,21 @@ async function animatePrize(res, pending, remainingAfter, proxy, seq0) {
   refs.en.textContent = won.nameEn;
   el.proxyInput.checked = false;
   // 最後一位抽完時彩帶放久一點；結束畫面就不再重放一次。
-  const finale = remainingAfter <= 0 || pending.length <= 1;
+  const finale = remainingAfter <= 0;
   skipDoneConfetti = true;
   confetti(finale ? 6000 : 3500);
   sound.win();
   await settled(() => {
     const z = prizes.find((x) => x.id === prize.id);
     const p = people.find((x) => x.id === person.id);
-    return state.seq > seq0 && !!z && z.status === 'drawn' && !!p && p.s1PrizeId === prize.id;
+    return state.seq >= res.seq && !!z && z.status === 'drawn' && !!p && p.s1PrizeId === prize.id;
   });
 }
 
 async function onUndo(btn) {
   if (busy || !ready()) return;
   const history = state.s1.history || [];
+  const seq = state.seq; // 視窗打開當下的版本；確認時若已經不同，store 會拒絕執行
   const last = history[history.length - 1];
   if (!last) {
     toast('沒有可以復原的步驟');
@@ -525,17 +547,25 @@ async function onUndo(btn) {
   }
   if (!(await confirmBox('復原上一步', body, '復原', true))) return;
   if (busy) return;
-  const ok = await run(btn, async () => {
-    await s1Undo();
-    return true;
-  });
-  if (ok) {
-    lastWon = null;
-    toast('已復原上一步', 'ok');
+  // 復原進行中不接受抽獎，否則新抽的那一筆可能先成立而被一起撤銷。
+  busy = true;
+  try {
+    const ok = await run(btn, () => s1Undo(seq));
+    if (ok) {
+      lastWon = null;
+      committed = null;
+      // 三份資料分別送達，都跟上了再畫，側欄人數才不會短暫顯示舊的數字。
+      await settled(() => state.seq > seq
+        && (last.t !== 'prize' || (!prizes.some((z) => z.id === last.prizeId && z.winnerId === last.id)
+          && !people.some((p) => p.id === last.id && p.s1PrizeId === last.prizeId))));
+      toast('已復原上一步', 'ok');
+    }
+  } finally {
+    busy = false;
+    // 不論成敗都依最新資料重畫一次。
+    lastCenterKey = null;
+    render();
   }
-  // 不論成敗都依最新資料重畫一次。
-  lastCenterKey = null;
-  render();
 }
 
 // ---------- 全螢幕 ----------

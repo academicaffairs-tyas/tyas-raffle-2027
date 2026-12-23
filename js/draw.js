@@ -85,6 +85,12 @@ export function money(n) {
   return '$' + Number(n || 0).toLocaleString('en-US');
 }
 
+/** 桌號的中文說法：「A」變成「A 桌」，本身就有「桌」字的（例如「主桌」）不重複加。 */
+export function tableZh(t) {
+  const s = String(t ?? '').trim();
+  return !s || s.endsWith('桌') ? s : `${s} 桌`;
+}
+
 /** 現金獎的中英文名稱。 */
 export function cashNames(amount) {
   return { nameZh: '新台幣 ' + money(amount), nameEn: 'Cash ' + money(amount) };
@@ -155,9 +161,13 @@ function headerIndex(header, aliases) {
 
 /** 回傳 { rows, errors }。欄位依標題列對應，順序不拘；缺少的資格欄預設為「是」。 */
 export function mapPeopleRows(table) {
-  if (table.length < 2) return { rows: [], errors: ['需要一列標題加上至少一列資料'] };
+  if (table.length < 2) return { rows: [], errors: ['需要一列標題加上至少一列資料'], present: [], unknown: [] };
   const idx = headerIndex(table[0], PEOPLE_ALIASES);
-  if (idx.name < 0) return { rows: [], errors: ['找不到姓名欄（標題需為 Name 或 姓名）'] };
+  // present：這次貼上實際有的欄位；unknown：看不懂的標題。更新既有的人時只能動 present 的欄位。
+  const present = Object.keys(idx).filter((f) => idx[f] >= 0);
+  const used = new Set(Object.values(idx));
+  const unknown = table[0].filter((t, i) => String(t).trim() && !used.has(i));
+  if (idx.name < 0) return { rows: [], errors: ['找不到姓名欄（標題需為 Name 或 姓名）'], present, unknown };
   const get = (r, f) => (idx[f] >= 0 ? r[idx[f]] : undefined);
   const rows = [];
   const errors = [];
@@ -181,7 +191,7 @@ export function mapPeopleRows(table) {
       kids: Number(get(r, 'kids')) || 0,
     });
   });
-  return { rows, errors };
+  return { rows, errors, present, unknown };
 }
 
 export function mapPrizeRows(table) {
@@ -236,4 +246,59 @@ export function toCSV(rows) {
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
   return rows.map((r) => r.map(esc).join(',')).join('\r\n');
+}
+
+// ---------- 匯入計畫（預覽與實際寫入共用，兩者才不會不一致） ----------
+
+const PERSON_FIELDS = ['category', 's1', 's2', 'party', 'table', 'adults', 'kids'];
+
+/**
+ * 決定每一列名單要怎麼寫入。以姓名比對：
+ * 新的人寫入全部欄位（缺的用預設值）；既有的人只更新貼上內容裡真的有的欄位，
+ * 否則只貼「姓名＋桌號」就會把手動取消的抽獎資格全部改回 Y。
+ * lockedId：第一階段正輪到的人，資格不能被取消（已得第一階段獎的人也一樣）。
+ */
+export function planPeopleImport(existing, rows, present, lockedId = null) {
+  const byName = new Map(existing.map((p) => [p.name, p]));
+  return rows.map((r) => {
+    const old = byName.get(r.name) || null;
+    if (!old) return { old: null, name: r.name, data: { ...r }, merged: { ...r }, changed: [] };
+    const data = {};
+    for (const f of PERSON_FIELDS) if (present.includes(f)) data[f] = r[f];
+    if (data.s1 === false && (old.s1PrizeId || old.id === lockedId)) delete data.s1;
+    const changed = Object.keys(data).filter((f) => (old[f] ?? '') !== (data[f] ?? ''));
+    return { old, name: r.name, data, merged: { ...old, ...data }, changed };
+  });
+}
+
+/**
+ * 決定匯入獎項要新增哪些。以「目前的內容」計數（含已抽出的），只補足不夠的數量，
+ * 所以同一份清單重複貼上不會多出獎項。回傳 { adds: [{ id, row }], skipped }。
+ */
+export function planPrizeImport(stage, existing, rows) {
+  const ids = new Set(existing.map((p) => p.id));
+  const have = new Map();
+  for (const p of existing) have.set(prizeKey(p), (have.get(prizeKey(p)) || 0) + 1);
+  const merged = new Map();
+  for (const r of rows) {
+    const k = prizeKey(r);
+    if (merged.has(k)) merged.get(k).qty += r.qty;
+    else merged.set(k, { ...r });
+  }
+  const adds = [];
+  let skipped = 0;
+  for (const [k, row] of merged) {
+    const already = Math.min(row.qty, have.get(k) || 0);
+    skipped += already;
+    const hash = shortHash(stage + '|' + k);
+    let j = 0;
+    for (let n = already; n < row.qty; n++) {
+      // 找還沒用過的編號：匯入後又改過內容的獎項仍佔用舊編號，不能覆蓋。
+      while (ids.has(`imp_${hash}_${j}`)) j++;
+      const id = `imp_${hash}_${j}`;
+      ids.add(id);
+      adds.push({ id, row });
+    }
+  }
+  return { adds, skipped };
 }

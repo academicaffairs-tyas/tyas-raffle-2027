@@ -2,6 +2,7 @@
 import {
   watchPublic, watchSecret, watchGuests, watchCheckins, watchPeople, deskCheckin, undoCheckin, AppError,
 } from '../store.js';
+import { tableZh } from '../draw.js';
 import { h, run, toast, dialog, requireAdmin, logoutButton, fmtTime, errText, watchError } from '../ui.js';
 
 // 離線時 Firestore 的寫入不會失敗而是一直等，所以要自己計時，按鈕才不會卡住。
@@ -174,7 +175,7 @@ function start() {
   function row(g, c, state, category) {
     const party = partyOf(g);
     const sub = [category, party > 1 ? `同行共 ${party} 位` : '1 位'].filter(Boolean).join(' · ');
-    const table = h('span', { class: 'desk-table' }, g.table ? [g.table, h('small', null, '桌')] : h('small', null, '未排桌'));
+    const table = h('span', { class: 'desk-table' }, g.table ? [g.table, String(g.table).trim().endsWith('桌') ? null : h('small', null, '桌')] : h('small', null, '未排桌'));
     if (state === 'done') {
       const cancelBtn = h('button', { type: 'button', class: 'btn small', onclick: () => cancel(g, cancelBtn) }, '取消');
       const when = [fmtTime(c.at), c.by === 'self' ? '自助' : '報到桌'].filter(Boolean).join(' · ');
@@ -238,7 +239,7 @@ function start() {
     render();
   }
 
-  const welcome = (g) => (g.table ? `${g.name} 已報到，${g.table} 桌` : `${g.name} 已報到`);
+  const welcome = (g) => (g.table ? `${g.name} 已報到，${tableZh(g.table)}` : `${g.name} 已報到`);
 
   async function cancel(g, btn) {
     const person = people.find((p) => p.id === g.id);
@@ -265,9 +266,10 @@ function start() {
     e.preventDefault();
     if (!guests || !checkins || !secret || !search.value.trim()) return;
     const best = statusMap();
-    const open = matched(best).filter((g) => stateOf(g.id, best) === 'none');
-    // 只剩一位符合且尚未報到時，按 Enter 等於點選，鍵盤操作可以不離手。
-    if (open.length === 1) checkIn(open[0], listEl.querySelector('button.desk-row'));
+    const rows = matched(best);
+    // 畫面上只有一位、而且尚未報到時，按 Enter 才等於點選。有其他人（即使已報到）就不自動選，避免報到到別人。
+    if (rows.length === 1 && stateOf(rows[0].id, best) === 'none') checkIn(rows[0], listEl.querySelector('button.desk-row'));
+    else if (rows.length > 1) toast('符合的不只一位，請直接點選姓名。');
   }
 
   // ---------- 即時資料 ----------

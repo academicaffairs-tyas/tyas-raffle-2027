@@ -1,9 +1,9 @@
 // 獎項分頁（第一階段與第二階段）：新增、加碼紅包、貼上匯入、排序、保留、作廢與復原。
 import { h, confirmBox, toast, fmtTime } from '../../ui.js';
 import {
-  AppError, addPrizes, addCash, movePrize, prizeToFront, setPrizeStatus, s2Void, s2Undo,
+  AppError, addPrizes, addCash, movePrize, prizeToFront, setPrizeStatus, setS1Proxy, s2Void, s2Undo,
 } from '../../store.js';
-import { pendingQueue, holdList, drawnList, batchMax, byOrder, money } from '../../draw.js';
+import { pendingQueue, holdList, drawnList, batchMax, byOrder, money, tableZh } from '../../draw.js';
 import {
   data, act, field, textInput, numInput, selectInput, POSITIONS, renderIf, syncList, sponsorNames,
   prizeSub, editPrizeDialog, deletePrizeDialog, importPrizeDialog,
@@ -144,7 +144,7 @@ export function build1() {
         (el1.drawnHead = h('h3')),
         h('div', { class: 'table-wrap' },
           h('table', { class: 't', id: 's1Drawn' },
-            h('thead', null, h('tr', null, ['序', '獎項', '得獎者', '註記', '時間'].map((c) => h('th', null, c)))),
+            h('thead', null, h('tr', null, ['序', '獎項', '得獎者', '註記', '時間', ''].map((c) => h('th', null, c)))),
             (el1.drawn = h('tbody')))))));
 }
 
@@ -183,8 +183,10 @@ export function render1() {
       h('td', null,
         z.proxy ? h('span', { class: 'badge warn' }, '代抽') : null,
         z.pickedBy ? h('span', { class: 'note' }, `由 ${z.pickedBy} 抽出`) : null),
-      h('td', null, fmtTime(z.drawnAt))),
-    empty: () => h('tr', null, h('td', { colspan: 5, class: 'empty' }, '還沒有抽出任何獎項。')),
+      h('td', null, fmtTime(z.drawnAt)),
+      h('td', { class: 'acts' }, smallBtn(z.proxy ? '取消代抽註記' : '註記為代抽',
+        (e) => act(e.currentTarget, () => setS1Proxy(z.id, !z.proxy), z.proxy ? '已取消代抽註記。' : '已註記為代抽。')))),
+    empty: () => h('tr', null, h('td', { colspan: 6, class: 'empty' }, '還沒有抽出任何獎項。')),
   });
 }
 
@@ -245,7 +247,7 @@ function holdItem(z) {
 }
 
 function drawnItem(z) {
-  const who = (z.winnerName || '') + (z.winnerTable ? `（${z.winnerTable} 桌）` : '');
+  const who = (z.winnerName || '') + (z.winnerTable ? `（${tableZh(z.winnerTable)}）` : '');
   const sub = [[z.sponsor ? `[${z.sponsor}]` : '', z.nameZh].filter(Boolean).join(' '), fmtTime(z.drawnAt)].filter(Boolean).join('・');
   return pitem('', who, sub, [
     smallBtn('不在場作廢', (e) => voidDialog(z.id, e.currentTarget)),
@@ -258,14 +260,17 @@ async function voidDialog(id, btn) {
     toast('這個獎項目前沒有得獎者。', 'error');
     return;
   }
+  // 記住視窗打開時的得獎者：期間若已重抽給別人，store 會拒絕，不會作廢到新的得獎者。
+  const { winnerId, winnerName } = z;
   const ok = await confirmBox('不在場作廢',
     `確定「${z.winnerName}」不在場，要作廢這一筆嗎？\n獎項：${z.nameZh}\n\n作廢後這位會被標記為離場（可以到「名單」改回），獎項回到待抽區重新抽。`,
     '作廢', true);
   if (!ok) return;
-  await act(btn, () => s2Void(id), `已作廢，「${z.nameZh}」回到待抽區。`);
+  await act(btn, () => s2Void(id, winnerId), `已作廢「${winnerName}」這一筆，「${z.nameZh}」回到待抽區。`);
 }
 
 async function undoDialog(btn) {
+  const { seq } = data.state; // 視窗打開當下的版本；確認時若已經不同，store 會拒絕執行
   const last = data.state.s2.history[data.state.s2.history.length - 1];
   if (!last) {
     toast('沒有可以復原的抽獎。');
@@ -281,7 +286,7 @@ async function undoDialog(btn) {
     ? `將復原最近一次抽獎（${lines.length} 筆）：\n${lines.join('\n')}\n\n得獎者會回到可抽名單，獎項回到待抽區。`
     : '最近一次抽獎的結果都已經作廢，復原只會把它從復原清單中移除。';
   if (!(await confirmBox('復原上一筆', body, '復原', true))) return;
-  await act(btn, () => s2Undo(), '已復原上一筆抽獎。');
+  await act(btn, () => s2Undo(seq), lines.length ? `已復原：${lines.join('、')}` : '已復原上一筆抽獎。');
 }
 
 export function render2() {

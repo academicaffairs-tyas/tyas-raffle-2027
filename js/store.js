@@ -3,7 +3,7 @@
 // 兩台裝置同時操作時，只有一筆會成立，另一筆會收到「狀態已變更」。
 import * as fb from './vendor/firebase.js';
 import { firebaseConfig } from './firebase-config.js';
-import { pickOne, pickMany, cashNames, shortHash, byOrder } from './draw.js';
+import { pickOne, pickMany, cashNames, byOrder, planPeopleImport, planPrizeImport } from './draw.js';
 
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
 export const configured = LOCAL || !!firebaseConfig;
@@ -50,13 +50,15 @@ export function signIn(email, password) {
 export function signOut() {
   return fb.signOut(auth);
 }
+/**
+ * 只有伺服器明確回答時才回傳 true 或 false；讀不到（網路問題）就丟出錯誤，
+ * 讓呼叫端重試，而不是把斷線誤判成「不是管理員」而登出。
+ */
 export async function isAdmin(user) {
   if (!user) return false;
-  try {
-    return (await fb.getDoc(ref('admins', user.uid))).exists();
-  } catch {
-    return false;
-  }
+  const s = await fb.getDoc(ref('admins', user.uid));
+  if (!s.exists() && s.metadata.fromCache) throw new Error('offline');
+  return s.exists();
 }
 /** 危險動作前再確認一次密碼。 */
 export function reauth(password) {
@@ -66,11 +68,29 @@ export function reauth(password) {
 
 // ---------- 即時監聽 ----------
 
+// 第一筆一定要是伺服器確認過的資料：斷線時 SDK 會先送出「空的」快取結果，
+// 若照單全收，畫面會誤顯示「報到已關閉」或「名單是空的」。之後斷線再連上，只在內容真的有變時才通知。
+const META = { includeMetadataChanges: true };
+
 function watchDoc(path, cb, onError) {
-  return fb.onSnapshot(ref(...path), (s) => cb(s.exists() ? s.data() : null), onError);
+  let last;
+  return fb.onSnapshot(ref(...path), META, (s) => {
+    if (last === undefined && s.metadata.fromCache) return;
+    const d = s.exists() ? s.data() : null;
+    const sig = JSON.stringify(d);
+    if (sig === last) return;
+    last = sig;
+    cb(d);
+  }, onError);
 }
 function watchCol(name, cb, onError) {
-  return fb.onSnapshot(col(name), (s) => cb(s.docs.map((d) => ({ id: d.id, ...d.data() }))), onError);
+  let synced = false;
+  return fb.onSnapshot(col(name), META, (s) => {
+    if (!synced && s.metadata.fromCache) return;
+    if (synced && !s.docChanges().length) return;
+    synced = true;
+    cb(s.docs.map((d) => ({ id: d.id, ...d.data() })));
+  }, onError);
 }
 export const watchPublic = (cb, e) => watchDoc(['config', 'public'], (d) => cb({ ...DEFAULT_PUBLIC, ...(d || {}) }), e);
 export const watchSecret = (cb, e) => watchDoc(['config', 'secret'], (d) => cb(d || {}), e);
@@ -105,8 +125,22 @@ async function txState(tx) {
 }
 
 function logEntry(tx, state, data) {
-  tx.set(fb.doc(col('log')), { at: now(), seq: state.seq + 1, ...data });
+  // test：彩排時產生的紀錄。清除測試資料時只刪這些，正式紀錄不會被一起刪掉。
+  tx.set(fb.doc(col('log')), { at: now(), seq: state.seq + 1, test: !!state.testMode, ...data });
 }
+
+/** 抽獎類的 transaction。重試次數比預設少，斷線時最久約 45 秒就會有結果，不會讓舞台畫面一直卡著。 */
+function drawTx(fn) {
+  return fb.runTransaction(db, fn, { maxAttempts: 3 });
+}
+
+/**
+ * 這次操作的識別碼。若寫入其實成功、只是回應在路上遺失，SDK 會自動重跑一次；
+ * 重跑時看到同一個識別碼，就知道上一次已經成立，直接回傳結果而不是報錯或重複寫入。
+ */
+const newOpId = () => fb.doc(col('log')).id;
+
+const STALE = '畫面上的資料剛剛已經變更，請先看目前的畫面，再決定是否操作';
 
 function prizeText(p) {
   return [p.sponsor ? `[${p.sponsor}]` : '', p.nameZh || '', p.nameEn ? `/ ${p.nameEn}` : ''].filter(Boolean).join(' ');
@@ -117,16 +151,22 @@ function prizeText(p) {
 /**
  * 抽出下一位（開場時由長官按，之後由剛抽完獎的人按）。
  * candidates：畫面上目前可被抽到的人；pickedBy：按鈕的人（開抽人或上一位）。
+ * DONE 也可以繼續：結束後才發現漏了人，補上名單與獎項就能接著抽，不必收回已公布的獎。
  */
 export async function s1PickPerson(candidates, pickedBy) {
   if (!candidates.length) throw new AppError('名單上已經沒有人可以抽了');
   const pick = pickOne(candidates);
-  await fb.runTransaction(db, async (tx) => {
+  const opId = newOpId();
+  let result;
+  await drawTx(async (tx) => {
     const state = await txState(tx);
     const s1 = state.s1;
-    if (s1.step !== 'OPENING' && s1.step !== 'PERSON') throw new AppError('狀態已變更，請看畫面後再操作');
-    const pSnap = await tx.get(ref('people', pick.id));
-    const p = pSnap.data();
+    if (s1.opId === opId) {
+      result = { ...pick, name: s1.currentName, seq: state.seq };
+      return;
+    }
+    if (!['OPENING', 'PERSON', 'DONE'].includes(s1.step)) throw new AppError('狀態已變更，請看畫面後再操作');
+    const p = (await tx.get(ref('people', pick.id))).data();
     if (!p || !p.s1 || p.s1PrizeId) throw new AppError('名單剛剛有變動，請再按一次');
     tx.set(stateRef(), {
       seq: state.seq + 1,
@@ -135,6 +175,7 @@ export async function s1PickPerson(candidates, pickedBy) {
         currentId: pick.id,
         currentName: p.name,
         pickedBy: pickedBy || '',
+        opId,
         history: [...s1.history, { t: 'person', id: pick.id, name: p.name, by: pickedBy || '' }],
       },
     }, { merge: true });
@@ -142,8 +183,9 @@ export async function s1PickPerson(candidates, pickedBy) {
       stage: 1, action: 'PICK_PERSON', personId: pick.id, personName: p.name,
       by: pickedBy || '', pool: candidates.length,
     });
+    result = { ...pick, name: p.name, seq: state.seq + 1 };
   });
-  return pick;
+  return result;
 }
 
 /**
@@ -153,31 +195,35 @@ export async function s1PickPerson(candidates, pickedBy) {
 export async function s1PickPrize(pending, remainingAfter, proxy) {
   if (!pending.length) throw new AppError('獎項已經抽完了');
   const pick = pickOne(pending);
-  let person;
-  await fb.runTransaction(db, async (tx) => {
+  const opId = newOpId();
+  let result;
+  await drawTx(async (tx) => {
     const state = await txState(tx);
     const s1 = state.s1;
+    if (s1.opId === opId) {
+      result = { prize: pick, person: { id: s1.currentId, name: s1.currentName }, seq: state.seq };
+      return;
+    }
     if (s1.step !== 'PRIZE' || !s1.currentId) throw new AppError('狀態已變更，請看畫面後再操作');
-    const zSnap = await tx.get(ref('prizes1', pick.id));
-    const pSnap = await tx.get(ref('people', s1.currentId));
+    const [zSnap, pSnap] = await Promise.all([tx.get(ref('prizes1', pick.id)), tx.get(ref('people', s1.currentId))]);
     const z = zSnap.data();
     const p = pSnap.data();
     if (!z || z.status !== 'pending' || z.winnerId) throw new AppError('獎項剛剛有變動，請再按一次');
     if (!p) throw new AppError('這位已經不在名單上，請用「復原上一步」後重抽');
     if (p.s1PrizeId) throw new AppError('這位已經抽過獎了');
-    person = { id: s1.currentId, name: p.name };
     const drawnSeq = s1.history.filter((h) => h.t === 'prize').length + 1;
     tx.update(ref('prizes1', pick.id), {
       status: 'drawn', winnerId: s1.currentId, winnerName: p.name, drawnAt: now(),
       drawnSeq, proxy: !!proxy, pickedBy: s1.pickedBy || '',
     });
     tx.update(ref('people', s1.currentId), { s1PrizeId: pick.id });
-    const done = remainingAfter <= 0 || pending.length - 1 <= 0;
     tx.set(stateRef(), {
       seq: state.seq + 1,
       s1: {
         ...s1,
-        step: done ? 'DONE' : 'PERSON',
+        // 只看還有沒有人沒抽：獎項用完但還有人沒獎時不能算結束。
+        step: remainingAfter <= 0 ? 'DONE' : 'PERSON',
+        opId,
         history: [...s1.history, { t: 'prize', id: s1.currentId, name: p.name, prizeId: pick.id }],
       },
     }, { merge: true });
@@ -185,26 +231,32 @@ export async function s1PickPrize(pending, remainingAfter, proxy) {
       stage: 1, action: 'PICK_PRIZE', personId: s1.currentId, personName: p.name,
       prizeId: pick.id, prize: prizeText(z), proxy: !!proxy, pool: pending.length,
     });
+    result = { prize: { id: pick.id, ...z }, person: { id: s1.currentId, name: p.name }, seq: state.seq + 1 };
   });
-  return { prize: pick, person };
+  return result;
 }
 
-/** 復原第一階段的上一步（可連續復原）。 */
-export async function s1Undo() {
-  await fb.runTransaction(db, async (tx) => {
+/**
+ * 復原第一階段的上一步（可連續復原）。
+ * expectedSeq：確認視窗打開時的 state.seq。期間若有任何新的抽獎或別台已經復原過，就拒絕執行，
+ * 否則兩台裝置同時按「復原」會多撤銷一筆已經公布的獎。
+ */
+export async function s1Undo(expectedSeq) {
+  await drawTx(async (tx) => {
     const state = await txState(tx);
+    if (state.seq !== expectedSeq) throw new AppError(STALE);
     const history = state.s1.history.slice();
     const last = history.pop();
     if (!last) throw new AppError('沒有可以復原的步驟');
     let next;
     if (last.t === 'prize') {
-      const zSnap = await tx.get(ref('prizes1', last.prizeId));
+      const [zSnap, pSnap] = await Promise.all([tx.get(ref('prizes1', last.prizeId)), tx.get(ref('people', last.id))]);
       if (zSnap.exists()) {
         tx.update(ref('prizes1', last.prizeId), {
           status: 'pending', winnerId: null, winnerName: null, drawnAt: null, drawnSeq: null, proxy: false,
         });
       }
-      tx.update(ref('people', last.id), { s1PrizeId: null });
+      if (pSnap.exists()) tx.update(ref('people', last.id), { s1PrizeId: null });
       const picked = history[history.length - 1];
       next = { step: 'PRIZE', currentId: last.id, currentName: last.name, pickedBy: picked ? picked.by || '' : '' };
     } else {
@@ -213,7 +265,7 @@ export async function s1Undo() {
         ? { step: 'PERSON', currentId: prev.id, currentName: prev.name, pickedBy: '' }
         : { step: 'OPENING', currentId: null, currentName: '', pickedBy: '' };
     }
-    tx.set(stateRef(), { seq: state.seq + 1, s1: { ...next, history } }, { merge: true });
+    tx.set(stateRef(), { seq: state.seq + 1, s1: { ...next, opId: '', history } }, { merge: true });
     logEntry(tx, state, {
       stage: 1, action: 'UNDO', personId: last.id, personName: last.name, prizeId: last.prizeId || null,
     });
@@ -221,24 +273,47 @@ export async function s1Undo() {
   return true;
 }
 
+/** 事後補登或取消「代抽」註記（當下忘了勾時用），不影響抽到的獎。 */
+export async function setS1Proxy(prizeId, proxy) {
+  await fb.runTransaction(db, async (tx) => {
+    const state = await txState(tx);
+    const z = (await tx.get(ref('prizes1', prizeId))).data();
+    if (!z || z.status !== 'drawn') throw new AppError('這個獎項目前沒有得獎者');
+    tx.update(ref('prizes1', prizeId), { proxy: !!proxy });
+    logEntry(tx, state, {
+      stage: 1, action: 'SET_PROXY', personId: z.winnerId, personName: z.winnerName,
+      prizeId, prize: prizeText(z), proxy: !!proxy,
+    });
+  });
+  return true;
+}
+
 // ---------- 第二階段：尾牙 ----------
+
+const S2_EMPTY = { status: 'pending', winnerId: null, winnerName: null, winnerTable: null, drawnAt: null, drawnSeq: null, drawId: null };
 
 /**
  * 抽出佇列最前面的 prizes（同一種獎可一次多個），從 pool 中選出同樣數量的得獎者。
- * 回傳 [{ prize, person }]。
+ * 回傳 [{ prize, person, rev }]。rev 會一併寫在獎項上，畫面用它判斷手上的快照是不是比這次抽獎還舊。
  */
 export async function s2Draw(prizes, pool, drawnBy) {
   if (!prizes.length) throw new AppError('沒有待抽的獎項');
   if (pool.length < prizes.length) throw new AppError(`可抽人數不足（剩 ${pool.length} 位，要抽 ${prizes.length} 個獎）`);
   const winners = pickMany(pool, prizes.length);
-  const results = [];
-  await fb.runTransaction(db, async (tx) => {
-    results.length = 0;
+  const drawId = newOpId();
+  let results = [];
+  await drawTx(async (tx) => {
+    results = [];
     const state = await txState(tx);
-    const zs = [];
-    const ps = [];
-    for (const z of prizes) zs.push(await tx.get(ref('prizes2', z.id)));
-    for (const w of winners) ps.push(await tx.get(ref('people', w.id)));
+    const [zs, ps] = await Promise.all([
+      Promise.all(prizes.map((z) => tx.get(ref('prizes2', z.id)))),
+      Promise.all(winners.map((w) => tx.get(ref('people', w.id)))),
+    ]);
+    // 上一次嘗試其實已經寫入成功（只是沒收到回應）：直接回傳那次的結果。
+    if (zs.every((s) => s.exists() && s.data().drawId === drawId)) {
+      results = zs.map((s, i) => ({ prize: { id: s.id, ...s.data() }, person: { id: winners[i].id, ...ps[i].data() }, rev: s.data().rev }));
+      return;
+    }
     zs.forEach((s) => {
       const z = s.data();
       if (!z || z.status !== 'pending' || z.winnerId) throw new AppError('這個獎項已經抽出或被移走了，畫面將更新');
@@ -248,24 +323,25 @@ export async function s2Draw(prizes, pool, drawnBy) {
       if (!p || !p.s2 || p.left || p.s2PrizeId) throw new AppError('名單剛剛有變動，請再按一次');
     });
     const base = state.s2.drawnCount || 0;
+    const rev = state.seq + 1;
     const entry = [];
     prizes.forEach((z, i) => {
       const w = winners[i];
       const p = ps[i].data();
       tx.update(ref('prizes2', z.id), {
         status: 'drawn', winnerId: w.id, winnerName: p.name, winnerTable: p.table || '',
-        drawnAt: now(), drawnSeq: base + i + 1, drawnBy: drawnBy || '',
+        drawnAt: now(), drawnSeq: base + i + 1, drawnBy: drawnBy || '', drawId, rev,
       });
       tx.update(ref('people', w.id), { s2PrizeId: z.id });
       entry.push({ prizeId: z.id, winnerId: w.id });
-      results.push({ prize: { id: z.id, ...zs[i].data() }, person: { id: w.id, ...p } });
+      results.push({ prize: { id: z.id, ...zs[i].data() }, person: { id: w.id, ...p }, rev });
       logEntry(tx, state, {
         stage: 2, action: 'DRAW', personId: w.id, personName: p.name,
         prizeId: z.id, prize: prizeText(zs[i].data()), by: drawnBy || '', pool: pool.length,
       });
     });
     tx.set(stateRef(), {
-      seq: state.seq + 1,
+      seq: rev,
       s2: { drawnCount: base + prizes.length, history: [...state.s2.history, { items: entry }].slice(-50) },
     }, { merge: true });
   });
@@ -274,19 +350,17 @@ export async function s2Draw(prizes, pool, drawnBy) {
 
 /**
  * 得獎者不在場：作廢這一筆、該員標記為離場、獎項回到待抽。
- * expectedWinnerId：畫面上看到的得獎者；若期間已被別台裝置作廢重抽，就不會誤傷新的得獎者。
+ * expectedWinnerId（必填）：畫面上看到的得獎者；若期間已被別台裝置作廢重抽，就不會誤傷新的得獎者。
  */
 export async function s2Void(prizeId, expectedWinnerId) {
-  await fb.runTransaction(db, async (tx) => {
+  await drawTx(async (tx) => {
     const state = await txState(tx);
-    const zSnap = await tx.get(ref('prizes2', prizeId));
-    const z = zSnap.data();
+    const z = (await tx.get(ref('prizes2', prizeId))).data();
     if (!z || z.status !== 'drawn' || !z.winnerId) throw new AppError('這個獎項目前沒有得獎者');
-    if (expectedWinnerId && z.winnerId !== expectedWinnerId) throw new AppError('這一筆剛剛已經變更，請看畫面後再操作');
-    tx.update(ref('prizes2', prizeId), {
-      status: 'pending', winnerId: null, winnerName: null, winnerTable: null, drawnAt: null, drawnSeq: null,
-    });
-    tx.update(ref('people', z.winnerId), { s2PrizeId: null, left: true });
+    if (z.winnerId !== expectedWinnerId) throw new AppError(STALE);
+    const pSnap = await tx.get(ref('people', z.winnerId));
+    tx.update(ref('prizes2', prizeId), { ...S2_EMPTY, rev: state.seq + 1 });
+    if (pSnap.exists()) tx.update(ref('people', z.winnerId), { s2PrizeId: null, left: true });
     tx.set(stateRef(), { seq: state.seq + 1 }, { merge: true });
     logEntry(tx, state, {
       stage: 2, action: 'VOID_ABSENT', personId: z.winnerId, personName: z.winnerName,
@@ -296,23 +370,27 @@ export async function s2Void(prizeId, expectedWinnerId) {
   return true;
 }
 
-/** 復原第二階段最近一次抽獎（誤觸用）。得獎者回到可抽名單。 */
-export async function s2Undo() {
-  await fb.runTransaction(db, async (tx) => {
+/**
+ * 復原第二階段最近一次抽獎（誤觸用）。得獎者回到可抽名單。
+ * expectedSeq：確認視窗打開時的 state.seq，理由同 s1Undo。
+ */
+export async function s2Undo(expectedSeq) {
+  await drawTx(async (tx) => {
     const state = await txState(tx);
+    if (state.seq !== expectedSeq) throw new AppError(STALE);
     const history = state.s2.history.slice();
     const last = history.pop();
     if (!last) throw new AppError('沒有可以復原的抽獎');
-    const snaps = [];
-    for (const it of last.items) snaps.push(await tx.get(ref('prizes2', it.prizeId)));
+    const [zs, ps] = await Promise.all([
+      Promise.all(last.items.map((it) => tx.get(ref('prizes2', it.prizeId)))),
+      Promise.all(last.items.map((it) => tx.get(ref('people', it.winnerId)))),
+    ]);
     last.items.forEach((it, i) => {
-      const z = snaps[i].data();
+      const z = zs[i].data();
       // 只復原仍然是同一位得獎者的獎項（中間若已作廢重抽就不動）。
       if (!z || z.status !== 'drawn' || z.winnerId !== it.winnerId) return;
-      tx.update(ref('prizes2', it.prizeId), {
-        status: 'pending', winnerId: null, winnerName: null, winnerTable: null, drawnAt: null, drawnSeq: null,
-      });
-      tx.update(ref('people', it.winnerId), { s2PrizeId: null });
+      tx.update(ref('prizes2', it.prizeId), { ...S2_EMPTY, rev: state.seq + 1 });
+      if (ps[i].exists()) tx.update(ref('people', it.winnerId), { s2PrizeId: null });
       logEntry(tx, state, {
         stage: 2, action: 'UNDO', personId: it.winnerId, personName: z.winnerName,
         prizeId: it.prizeId, prize: prizeText(z),
@@ -357,41 +435,16 @@ export function addCash(stage, existing, { sponsor, amountEach, count, position 
   return addPrizes(stage, existing, { sponsor, ...cashNames(amountEach), amount: amountEach, count, position });
 }
 
-/** 貼上匯入。ID 由內容決定，所以同一批資料重複匯入不會多出獎項。回傳 { added, skipped }。 */
+/** 貼上匯入。只補足不夠的數量，同一批資料重複匯入不會多出獎項。回傳 { added, skipped }。 */
 export async function importPrizes(stage, existing, rows, position) {
-  const have = new Set(existing.map((p) => p.id));
+  const { adds, skipped } = planPrizeImport(stage, existing, rows);
   const { max } = orderBounds(existing);
-  let order = max + 1;
-  let added = 0;
-  let skipped = 0;
-  const writes = [];
-  // 內容相同的列先合併、數量相加，否則它們會算出同一組 ID，第二列會被當成重複而略過。
-  const merged = new Map();
-  for (const r of rows) {
-    const k = [r.sponsor || '', r.nameZh, r.nameEn || '', r.amount || 0].join('|');
-    if (merged.has(k)) merged.get(k).qty += r.qty;
-    else merged.set(k, { ...r });
-  }
-  for (const r of merged.values()) {
-    const key = shortHash([stage, r.sponsor || '', r.nameZh, r.nameEn || '', r.amount || 0].join('|'));
-    for (let j = 0; j < r.qty; j++) {
-      const id = `imp_${key}_${j}`;
-      if (have.has(id)) { skipped++; continue; }
-      have.add(id);
-      writes.push([id, {
-        sponsor: r.sponsor || '', nameZh: r.nameZh, nameEn: r.nameEn || '', amount: r.amount || 0,
-        status: position === 'hold' ? 'hold' : 'pending', order: order++,
-        winnerId: null, winnerName: null, drawnAt: null, createdAt: now(),
-      }]);
-      added++;
-    }
-  }
-  for (let i = 0; i < writes.length; i += 400) {
-    const batch = fb.writeBatch(db);
-    writes.slice(i, i + 400).forEach(([id, data]) => batch.set(ref(prizeCol(stage), id), data));
-    await batch.commit();
-  }
-  return { added, skipped };
+  await commitChunks(adds.map(({ id, row }, i) => (b) => b.set(ref(prizeCol(stage), id), {
+    sponsor: row.sponsor || '', nameZh: row.nameZh, nameEn: row.nameEn || '', amount: row.amount || 0,
+    status: position === 'hold' ? 'hold' : 'pending', order: max + 1 + i,
+    winnerId: null, winnerName: null, drawnAt: null, createdAt: now(),
+  })));
+  return { added: adds.length, skipped };
 }
 
 async function guardNotDrawn(tx, stage, id) {
@@ -457,42 +510,31 @@ function guestDoc(p) {
   return { name: p.name, table: p.table || '', party: (Number(p.adults) || 1) + (Number(p.kids) || 0) };
 }
 
-function nextPersonId(existing) {
-  let n = 0;
-  for (const p of existing) {
-    const m = /^p(\d+)$/.exec(p.id);
-    if (m) n = Math.max(n, Number(m[1]));
-  }
-  return () => 'p' + String(++n).padStart(3, '0');
-}
+// 用隨機 ID 而不是流水號：兩台裝置同時新增時，流水號會撞在一起而互相覆蓋。
+const newPersonId = () => fb.doc(col('people')).id;
 
-/** 貼上匯入名單。以姓名比對：已存在就更新資料（不動得獎與報到），不存在就新增。 */
-export async function importPeople(existing, rows) {
-  const byName = new Map(existing.map((p) => [p.name, p]));
-  const newId = nextPersonId(existing);
-  const writes = [];
-  let added = 0;
-  let updated = 0;
-  for (const r of rows) {
-    const old = byName.get(r.name);
-    const id = old ? old.id : newId();
-    if (old) updated++; else added++;
-    const data = old ? r : { ...r, left: false, s1PrizeId: null, s2PrizeId: null };
-    writes.push((b) => b.set(ref('people', id), data, { merge: true }));
-    writes.push((b) => (r.party ? b.set(ref('guests', id), guestDoc(r)) : b.delete(ref('guests', id))));
+/** 貼上匯入名單。規則見 planPeopleImport；得獎與報到紀錄不受影響。 */
+export async function importPeople(existing, rows, present, lockedId) {
+  const plan = planPeopleImport(existing, rows, present, lockedId);
+  const ops = [];
+  for (const it of plan) {
+    const id = it.old ? it.old.id : newPersonId();
+    const data = it.old ? it.data : { ...it.data, left: false, s1PrizeId: null, s2PrizeId: null };
+    ops.push((b) => b.set(ref('people', id), data, { merge: true }));
+    ops.push((b) => (it.merged.party ? b.set(ref('guests', id), guestDoc(it.merged)) : b.delete(ref('guests', id))));
+    if (it.old && it.old.s2PrizeId && it.changed.includes('table')) {
+      ops.push((b) => b.update(ref('prizes2', it.old.s2PrizeId), { winnerTable: it.merged.table || '' }));
+    }
   }
-  for (let i = 0; i < writes.length; i += 400) {
-    const batch = fb.writeBatch(db);
-    writes.slice(i, i + 400).forEach((w) => w(batch));
-    await batch.commit();
-  }
-  return { added, updated };
+  await commitChunks(ops);
+  const updated = plan.filter((it) => it.old).length;
+  return { added: plan.length - updated, updated };
 }
 
 export async function savePerson(existing, id, data) {
   const batch = fb.writeBatch(db);
   if (!id) {
-    id = nextPersonId(existing)();
+    id = newPersonId();
     data = { left: false, s1PrizeId: null, s2PrizeId: null, ...data };
   }
   batch.set(ref('people', id), data, { merge: true });
@@ -512,12 +554,27 @@ export async function savePerson(existing, id, data) {
 }
 
 export async function deletePerson(person, checkins) {
-  if (person.s1PrizeId || person.s2PrizeId) throw new AppError('這位已經有得獎紀錄，不能刪除');
-  const batch = fb.writeBatch(db);
-  batch.delete(ref('people', person.id));
-  batch.delete(ref('guests', person.id));
-  checkins.filter((c) => c.pid === person.id).forEach((c) => batch.delete(ref('checkins', c.id)));
-  await batch.commit();
+  await fb.runTransaction(db, async (tx) => {
+    const state = await txState(tx);
+    const p = (await tx.get(ref('people', person.id))).data();
+    // 以伺服器當下的資料判斷：確認視窗開著的期間，這位可能剛好被抽到。
+    if (p && (p.s1PrizeId || p.s2PrizeId)) throw new AppError('這位已經有得獎紀錄，不能刪除');
+    if (state.s1.step === 'PRIZE' && state.s1.currentId === person.id) throw new AppError('第一階段正輪到這位抽獎，現在不能刪除');
+    tx.delete(ref('people', person.id));
+    tx.delete(ref('guests', person.id));
+    checkins.filter((c) => c.pid === person.id).forEach((c) => tx.delete(ref('checkins', c.id)));
+  });
+}
+
+/** 刪除整份名單（彩排後或貼錯名單時用）。只要有任何抽獎結果就拒絕。 */
+export async function deleteAllPeople({ people, checkins, state }) {
+  if (state.s1.step !== 'OPENING' || people.some((p) => p.s1PrizeId || p.s2PrizeId)) {
+    throw new AppError('還有抽獎結果，不能刪除名單。請先清除第一與第二階段的結果');
+  }
+  await commitChunks([
+    ...people.flatMap((p) => [(b) => b.delete(ref('people', p.id)), (b) => b.delete(ref('guests', p.id))]),
+    ...checkins.map((c) => (b) => b.delete(ref('checkins', c.id))),
+  ]);
 }
 
 // ---------- 報到 ----------
@@ -550,6 +607,8 @@ export async function selfCheckin(code, pid) {
     return 'ok';
   } catch (e) {
     if (e.code === 'permission-denied') {
+      // 被拒絕也可能是因為「已經報到過」（另一支手機或報到桌先完成）；再查一次，不要誤報 QR Code 失效。
+      if (await hasCheckin(code, pid)) return 'already';
       throw new AppError('報到未成功：報到尚未開放，或這個 QR Code 已失效。請洽報到桌。');
     }
     throw e;
@@ -569,7 +628,19 @@ export async function hasCheckin(code, pid) {
 
 export async function loadGuestsOnce() {
   const s = await fb.getDocs(col('guests'));
+  // 離線時 SDK 會回傳空的快取結果而不是失敗，要自己分辨，否則會誤說「沒有名單」。
+  if (s.metadata.fromCache) throw new Error('offline');
   return s.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+/** 重新讀取一位來賓的公開資料（桌號可能在報到後才調整）。讀不到時回傳 null。 */
+export async function getGuest(pid) {
+  try {
+    const s = await fb.getDoc(ref('guests', pid));
+    return s.metadata.fromCache || !s.exists() ? null : { id: s.id, ...s.data() };
+  } catch {
+    return null;
+  }
 }
 
 // ---------- 設定 ----------
@@ -591,37 +662,75 @@ export function randomCode() {
   return [...buf].map((x) => chars[x % chars.length]).join('');
 }
 
+/** 分批寫入（每批最多 400 筆）。中途失敗時說清楚只完成一部分，這些動作都可以安全地重做一次。 */
 async function commitChunks(ops) {
-  for (let i = 0; i < ops.length; i += 400) {
+  return commitGroups(ops.map((op) => [op]));
+}
+
+/** 同一組的寫入保證在同一批，不會只成立一半。 */
+async function commitGroups(groups) {
+  let done = 0;
+  let cur = [];
+  const flush = async () => {
+    if (!cur.length) return;
     const batch = fb.writeBatch(db);
-    ops.slice(i, i + 400).forEach((op) => op(batch));
-    await batch.commit();
+    cur.forEach((op) => op(batch));
+    try {
+      await batch.commit();
+    } catch (e) {
+      if (!done) throw e;
+      console.error(e);
+      throw new AppError('只完成了一部分，請確認網路後再執行一次同樣的動作');
+    }
+    done += cur.length;
+    cur = [];
+  };
+  for (const g of groups) {
+    if (cur.length + g.length > 400) await flush();
+    cur.push(...g);
   }
+  await flush();
 }
 
 /**
  * 清除抽獎結果（彩排後使用）。名單與獎項保留，得獎者、報到、紀錄清空。
- * scope：{ s1, s2, checkins, log }。log 只有在測試模式下才刪得掉（安全規則限制）。
+ * scope：{ s1, s2, checkins, log }。log 只刪測試模式期間產生的紀錄，正式紀錄一律保留。
  */
 export async function clearResults(scope, data) {
-  const ops = [];
+  const people = new Map(data.people.map((p) => [p.id, p]));
+  // 獎項與它的得獎者放在同一組：就算中途斷線，也不會出現「獎項已歸零、人卻還算得過獎」。
+  const pairs = (prizes, prizeName, field, emptyPrize, emptyPerson, leftovers) => {
+    const seen = new Set();
+    const groups = prizes.filter((z) => z.status === 'drawn').map((z) => {
+      const g = [(b) => b.update(ref(prizeName, z.id), emptyPrize)];
+      const p = people.get(z.winnerId);
+      if (p && p[field] === z.id) {
+        seen.add(p.id);
+        g.push((b) => b.update(ref('people', p.id), emptyPerson));
+      }
+      return g;
+    });
+    for (const p of data.people) {
+      if (!seen.has(p.id) && leftovers(p)) groups.push([(b) => b.update(ref('people', p.id), emptyPerson)]);
+    }
+    return groups;
+  };
   if (scope.s1) {
-    data.prizes1.filter((z) => z.status === 'drawn').forEach((z) => ops.push((b) => b.update(ref('prizes1', z.id), {
-      status: 'pending', winnerId: null, winnerName: null, drawnAt: null, drawnSeq: null, proxy: false,
-    })));
-    data.people.filter((p) => p.s1PrizeId).forEach((p) => ops.push((b) => b.update(ref('people', p.id), { s1PrizeId: null })));
-    ops.push((b) => b.set(stateRef(), { s1: { step: 'OPENING', currentId: null, currentName: '', pickedBy: '', history: [] } }, { merge: true }));
+    await commitGroups([
+      ...pairs(data.prizes1, 'prizes1', 's1PrizeId',
+        { status: 'pending', winnerId: null, winnerName: null, drawnAt: null, drawnSeq: null, proxy: false },
+        { s1PrizeId: null }, (p) => p.s1PrizeId),
+      [(b) => b.set(stateRef(), { s1: { step: 'OPENING', currentId: null, currentName: '', pickedBy: '', opId: '', history: [] } }, { merge: true })],
+    ]);
   }
   if (scope.s2) {
-    data.prizes2.filter((z) => z.status === 'drawn').forEach((z) => ops.push((b) => b.update(ref('prizes2', z.id), {
-      status: 'pending', winnerId: null, winnerName: null, winnerTable: null, drawnAt: null, drawnSeq: null,
-    })));
-    data.people.filter((p) => p.s2PrizeId || p.left).forEach((p) => ops.push((b) => b.update(ref('people', p.id), { s2PrizeId: null, left: false })));
-    ops.push((b) => b.set(stateRef(), { s2: { drawnCount: 0, history: [] } }, { merge: true }));
+    await commitGroups([
+      ...pairs(data.prizes2, 'prizes2', 's2PrizeId', S2_EMPTY, { s2PrizeId: null, left: false }, (p) => p.s2PrizeId || p.left),
+      [(b) => b.set(stateRef(), { s2: { drawnCount: 0, history: [] } }, { merge: true })],
+    ]);
   }
-  if (scope.checkins) data.checkins.forEach((c) => ops.push((b) => b.delete(ref('checkins', c.id))));
-  if (scope.log) data.log.forEach((l) => ops.push((b) => b.delete(ref('log', l.id))));
-  await commitChunks(ops);
+  if (scope.checkins) await commitChunks(data.checkins.map((c) => (b) => b.delete(ref('checkins', c.id))));
+  if (scope.log) await commitChunks(data.log.filter((l) => l.test).map((l) => (b) => b.delete(ref('log', l.id))));
 }
 
 /** 刪除某一階段所有「尚未抽出」的獎項。 */

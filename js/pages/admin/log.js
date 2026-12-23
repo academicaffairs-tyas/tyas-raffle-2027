@@ -8,6 +8,7 @@ const ACTIONS = {
   DRAW: '抽獎',
   VOID_ABSENT: '不在場作廢',
   UNDO: '復原',
+  SET_PROXY: '修改代抽註記',
 };
 const COLS = ['時間', '階段', '動作', '人', '獎項', '備註'];
 
@@ -27,7 +28,7 @@ export function build() {
         h('table', { class: 't', id: 'logTable' },
           h('thead', null, h('tr', null, COLS.map((c) => h('th', null, c)))),
           (tbody = h('tbody')))),
-      h('p', { class: 'hint' }, '每一次抽出、作廢與復原都會留下一筆紀錄，不能修改。只有在測試模式下才能從「總覽」清除。')));
+      h('p', { class: 'hint' }, '每一次抽出、作廢與復原都會留下一筆紀錄，不能修改。只有測試模式期間產生的紀錄可以從「總覽」清除。')));
 }
 
 // 剛寫入、伺服器時間還沒回來的紀錄視為最新。
@@ -37,6 +38,8 @@ function note(l) {
   const parts = [];
   if (l.by) parts.push(`由 ${l.by} 抽出`);
   if (l.proxy) parts.push('代抽');
+  else if (l.action === 'SET_PROXY') parts.push('取消代抽');
+  if (l.test) parts.push('測試');
   if (l.pool !== undefined && l.pool !== null) {
     // PICK_PRIZE 的 pool 是當時未抽出的獎項數，其餘是當時可抽的人數。
     parts.push(l.action === 'PICK_PRIZE' ? `當時未抽出獎項 ${l.pool} 個` : `當時可抽 ${l.pool} 人`);

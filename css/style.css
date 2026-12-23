@@ -49,6 +49,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .dialog { background: #fff; color: var(--ink); border-radius: 16px; padding: 22px; width: min(94vw, 480px); max-height: 92vh; overflow: auto; box-shadow: 0 20px 60px #0008; }
 .dialog h3 { margin: 0 0 10px; font-size: 20px; }
 .dialog-body { margin: 0 0 12px; color: #444b59; white-space: pre-line; line-height: 1.55; }
+.dialog-error { margin: 0 0 12px; line-height: 1.55; }
 .error-text { color: var(--bad); min-height: 1.2em; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .field { display: grid; gap: 5px; margin-bottom: 12px; font-size: 14px; color: #444b59; }

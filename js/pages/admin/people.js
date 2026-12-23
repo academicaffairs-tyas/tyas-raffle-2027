@@ -1,7 +1,7 @@
 // 名單分頁：搜尋、貼上匯入、新增、逐筆調整資格與報到。
 import { h, dialog, confirmBox, toast } from '../../ui.js';
 import { savePerson, deletePerson, importPeople, deskCheckin, undoCheckin } from '../../store.js';
-import { parseTable, mapPeopleRows } from '../../draw.js';
+import { parseTable, mapPeopleRows, planPeopleImport } from '../../draw.js';
 import { data, act, toggle, syncList, renderIf, attendedIds } from './common.js';
 
 let search;
@@ -103,24 +103,19 @@ function personFields(p) {
   ];
 }
 
-/** 檢查對話框填的內容；有問題就提示並回傳 null。 */
-function readPerson(r, exceptId) {
+/** 檢查對話框填的內容，有問題時回傳說明（顯示在對話框內，已輸入的內容不會不見）。 */
+function checkPerson(r, exceptId) {
   const adults = Number(r.adults || 1);
   const kids = Number(r.kids || 0);
-  if (!r.name) {
-    toast('沒有儲存：請輸入姓名。', 'error');
-    return null;
-  }
+  if (!r.name) return '請輸入姓名。';
   // 匯入是用姓名比對的，同名會讓之後的匯入更新到錯的人。
-  if (nameTaken(r.name, exceptId)) {
-    toast(`沒有儲存：名單上已經有「${r.name}」。同名的人請在姓名後加註以便區分。`, 'error');
-    return null;
-  }
-  if (!Number.isInteger(adults) || adults < 1 || !Number.isInteger(kids) || kids < 0) {
-    toast('沒有儲存：大人人數至少是 1，小孩人數不能是負數。', 'error');
-    return null;
-  }
-  return { name: r.name, category: r.category, table: r.table, adults, kids };
+  if (nameTaken(r.name, exceptId)) return `名單上已經有「${r.name}」。同名的人請在姓名後加註以便區分。`;
+  if (!Number.isInteger(adults) || adults < 1 || !Number.isInteger(kids) || kids < 0) return '大人人數至少是 1，小孩人數不能是負數。';
+  return '';
+}
+
+function readPerson(r) {
+  return { name: r.name, category: r.category, table: r.table, adults: Number(r.adults || 1), kids: Number(r.kids || 0) };
 }
 
 async function addDialog(e) {
@@ -134,10 +129,10 @@ async function addDialog(e) {
       { name: 'party', label: '受邀出席尾牙（可自助報到）', type: 'checkbox', value: true },
     ],
     okText: '新增',
+    validate: (v) => checkPerson(v, null),
   });
   if (!r) return;
-  const base = readPerson(r, null);
-  if (!base) return;
+  const base = readPerson(r);
   await act(btn, () => savePerson(data.people, null, { ...base, s1: r.s1, s2: r.s2, party: r.party }), `已新增「${base.name}」。`);
 }
 
@@ -150,13 +145,13 @@ async function editDialog(id, btn) {
   const won = p.s1PrizeId || p.s2PrizeId;
   const r = await dialog({
     title: '編輯名單',
-    body: won ? '這位已經有得獎紀錄。修改姓名或桌號不會改到已經寫入的得獎紀錄與簽收表上的文字。' : '',
+    body: won ? '這位已經有得獎紀錄。修改姓名或桌號後，得獎名單與簽收表會一起更新；只有「紀錄」分頁保留當時的姓名。' : '',
     fields: personFields(p),
     okText: '儲存',
+    validate: (v) => checkPerson(v, id),
   });
   if (!r) return;
-  const patch = readPerson(r, id);
-  if (!patch) return;
+  const patch = readPerson(r);
   await act(btn, () => savePerson(data.people, id, patch), '已儲存。');
 }
 
@@ -180,8 +175,8 @@ const IMPORT_HELP = [
   '從試算表選取含標題列的範圍，複製後貼在下面。欄位依標題對應，順序不拘：',
   '必要：Name／姓名。',
   '選填：Category／類別、S1／第一階段、S2／第二階段、Party／尾牙、Table／桌號、Adults／大人、Kids／小孩。',
-  '資格欄填 Y 或 N。整欄都沒有的資格欄，一律視為 Y。',
-  '以姓名比對：名單上已有的人會更新資料（得獎與報到紀錄不變），沒有的人會新增。',
+  '資格欄填 Y 或 N。新增的人若沒有該欄，一律視為 Y。',
+  '以姓名比對：名單上已有的人只會更新這次貼上的欄位，其他欄位、得獎與報到紀錄都不變；沒有的人會新增。',
 ].join('\n');
 
 async function importDialog() {
@@ -195,25 +190,38 @@ async function importDialog() {
     });
     if (!r) return;
     text = r.text;
-    const { rows, errors } = mapPeopleRows(parseTable(text));
+    const { rows, errors, present, unknown } = mapPeopleRows(parseTable(text));
     if (!rows.length) {
       toast('沒有匯入：' + (errors[0] || '找不到可以匯入的資料。'), 'error');
       continue;
     }
-    const have = new Set(data.people.map((p) => p.name));
-    const updated = rows.filter((x) => have.has(x.name)).length;
-    const errs = errors.length
-      ? `\n\n有 ${errors.length} 列會被略過：\n` + errors.slice(0, 8).join('\n') + (errors.length > 8 ? '\n（其餘省略）' : '')
-      : '';
-    const summary = `讀到 ${rows.length} 位：新增 ${rows.length - updated} 位，更新 ${updated} 位。\n`
-      + `其中第一階段具資格 ${rows.filter((x) => x.s1).length} 位，第二階段具資格 ${rows.filter((x) => x.s2).length} 位，受邀尾牙 ${rows.filter((x) => x.party).length} 位。`
-      + (updated ? '\n更新的人會以貼上的資格、桌號與人數為準。' : '')
-      + errs;
-    if (!(await confirmBox('確認匯入名單', summary, '匯入'))) continue;
-    const res = await act(null, () => importPeople(data.people, rows));
+    const plan = planPeopleImport(data.people, rows, present, view.currentId);
+    if (!(await confirmBox('確認匯入名單', importSummary(plan, errors, unknown), '匯入'))) continue;
+    const res = await act(null, () => importPeople(data.people, rows, present, view.currentId));
     if (res) toast(`已匯入：新增 ${res.value.added} 位，更新 ${res.value.updated} 位。`, 'ok');
     return;
   }
+}
+
+const few = (list, n = 6) => list.slice(0, n).join('、') + (list.length > n ? ` 等 ${list.length} 位` : '');
+
+/** 匯入前的說明：讓使用者在寫入之前就看得到「誰會被新增、誰的資格或桌號會改變」。 */
+function importSummary(plan, errors, unknown) {
+  const added = plan.filter((x) => !x.old);
+  const updated = plan.filter((x) => x.old);
+  const count = (f) => plan.filter((x) => x.merged[f]).length;
+  const out = [
+    `讀到 ${plan.length} 位：新增 ${added.length} 位，名單上已有 ${updated.length} 位。`,
+    `匯入後這些人之中：第一階段具資格 ${count('s1')} 位，第二階段具資格 ${count('s2')} 位，受邀尾牙 ${count('party')} 位。`,
+  ];
+  if (added.length) out.push(`新增：${few(added.map((x) => x.name))}`);
+  for (const [f, label] of [['s1', '第一階段資格'], ['s2', '第二階段資格'], ['party', '受邀尾牙'], ['table', '桌號']]) {
+    const hit = updated.filter((x) => x.changed.includes(f));
+    if (hit.length) out.push(`${label}會改變：${few(hit.map((x) => x.name))}`);
+  }
+  if (unknown.length) out.push(`\n看不懂的標題（不會匯入）：${unknown.join('、')}`);
+  if (errors.length) out.push(`\n有 ${errors.length} 列會被略過：\n` + errors.slice(0, 8).join('\n') + (errors.length > 8 ? '\n（其餘省略）' : ''));
+  return out.join('\n');
 }
 
 export function render() {

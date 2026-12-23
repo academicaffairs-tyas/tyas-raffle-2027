@@ -1,6 +1,6 @@
 // 來賓自助報到（公開頁，不需登入）。來賓用自己的手機掃會場的 QR Code 進來，網址帶報到碼。
 // 畫面以手機為主，中文為主、英文為輔（外籍老師多）。
-import { configured, watchPublic, loadGuestsOnce, selfCheckin, AppError } from '../store.js';
+import { configured, watchPublic, loadGuestsOnce, selfCheckin, hasCheckin, getGuest, AppError } from '../store.js';
 import { h, toast } from '../ui.js';
 
 const STORE_KEY = 'tyas-raffle-2027.checkin';
@@ -16,7 +16,7 @@ const app = document.getElementById('app');
 const titleZh = h('div', { class: 'zh' });
 const titleEn = h('div', { class: 'en' });
 const card = h('div', { class: 'ck-card' });
-app.append(h('div', { class: 'ck-wrap' }, h('div', { class: 'ck-title' }, titleZh, titleEn), card));
+app.replaceChildren(h('div', { class: 'ck-wrap' }, h('div', { class: 'ck-title' }, titleZh, titleEn), card));
 
 const code = readCode();
 let pub = null; // 最新的 config/public，尚未收到時為 null
@@ -71,12 +71,49 @@ function loadMemory() {
   }
 }
 
-function remember(g) {
-  const rec = { id: g.id, name: String(g.name), table: String(g.table || ''), party: Number(g.party) || 1, at: Date.now() };
-  memory = [rec, ...memory.filter((r) => r.id !== g.id)].slice(0, 20);
+function persist() {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify({ code, list: memory }));
   } catch { /* 無痕模式等情況存不了，不影響報到本身 */ }
+}
+
+/**
+ * 向伺服器確認手機上記住的報到是否仍然有效（可能已被報到桌取消，或彩排後清除），並更新桌號。
+ * 連不上時維持原樣；確定不存在才移除，讓來賓重新報到，不會誤以為自己在抽獎名單內。
+ */
+let verifying = false;
+async function verifyMemory() {
+  if (verifying || !code || !memory.length) return;
+  verifying = true;
+  try {
+    let changed = false;
+    for (const r of memory.slice()) {
+      const ok = await hasCheckin(code, r.id);
+      if (ok === false) {
+        memory = memory.filter((x) => x.id !== r.id);
+        changed = true;
+        continue;
+      }
+      const g = ok ? await getGuest(r.id) : null;
+      if (g && (String(g.table || '') !== r.table || (Number(g.party) || 1) !== r.party || g.name !== r.name)) {
+        memory = memory.map((x) => (x.id === r.id ? { ...x, name: String(g.name), table: String(g.table || ''), party: Number(g.party) || 1 } : x));
+        changed = true;
+      }
+    }
+    if (changed) {
+      persist();
+      if (view === 'result' && !dismissed) route();
+      else if (view === 'search') renderList();
+    }
+  } finally {
+    verifying = false;
+  }
+}
+
+function remember(g) {
+  const rec = { id: g.id, name: String(g.name), table: String(g.table || ''), party: Number(g.party) || 1, at: Date.now() };
+  memory = [rec, ...memory.filter((r) => r.id !== g.id)].slice(0, 20);
+  persist();
   return rec;
 }
 
@@ -344,6 +381,10 @@ if (!configured) {
   show('unset', message('系統尚未設定', 'The system is not set up yet. Please ask at the check-in desk.'));
 } else {
   route();
+  verifyMemory();
+  // 手機通常是切回原本的分頁而不是重新整理，回到畫面時也要再確認一次。
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) verifyMemory(); });
+  addEventListener('pageshow', (e) => { if (e.persisted) verifyMemory(); });
   watchPublic((p) => {
     const wasOpen = pub ? !!pub.checkinOpen : null;
     pub = p;

@@ -1,7 +1,7 @@
 // 總覽分頁：連結、活動設定、報到開關與 QR、即時統計、測試與重設。
 import { h, toast, confirmBox } from '../../ui.js';
 import {
-  AppError, savePublic, saveSecret, randomCode, setTestMode, clearResults, deleteUndrawnPrizes,
+  AppError, savePublic, saveSecret, randomCode, setTestMode, clearResults, deleteUndrawnPrizes, deleteAllPeople,
 } from '../../store.js';
 import { s1Remaining, s2Pool, pendingQueue, holdList, drawnList, sponsorTotals, money } from '../../draw.js';
 import { qrSvg } from '../../vendor/qr.js';
@@ -197,6 +197,11 @@ function renderStats() {
     hold2: holdList(prizes2).length,
     drawn2: drawnList(prizes2).length,
     left: people.filter((p) => p.left).length,
+    // 正常情況永遠是空的；清除結果中途斷線時才可能出現，要讓操作的人看得到。
+    broken: people.filter((p) => [['s1PrizeId', prizes1], ['s2PrizeId', prizes2]].some(([f, list]) => {
+      const z = p[f] && list.find((x) => x.id === p[f]);
+      return p[f] && !(z && z.status === 'drawn' && z.winnerId === p.id);
+    })).map((p) => p.name),
   };
   renderIf(statsBox, nums, () => {
     const diff = nums.prizes1 - nums.eligible1;
@@ -208,6 +213,7 @@ function renderStats() {
         + '第一階段是人人有獎，獎項數必須等於具資格人數，否則會有人沒獎可抽，或有獎項抽不出去。請到「名單」或「第一階段獎項」調整。');
     }
     return [
+      nums.broken.length ? h('p', { class: 'hint alert-text' }, `得獎資料不一致：${nums.broken.join('、')}。如果剛才執行過「清除抽獎結果」，請再執行一次。`) : null,
       h('h3', { class: 'stat-title' }, '名單'),
       h('div', { class: 'stats' }, stat(nums.total, '名單總人數')),
       h('h3', { class: 'stat-title' }, '第一階段（接龍，人人有獎）'),
@@ -259,11 +265,12 @@ function renderTest() {
         class: 'btn', id: 'testToggle',
         onclick: (e) => act(e.currentTarget, () => setTestMode(!on), on ? '已關閉測試模式。' : '已開啟測試模式。'),
       }, on ? '關閉測試模式' : '開啟測試模式')),
-    h('p', { class: 'hint' }, '彩排時請開啟測試模式：各畫面會標示「測試模式」，而且只有在測試模式下才能清除抽獎紀錄。彩排結束、清除測試資料後請關閉。'),
+    h('p', { class: 'hint' }, '彩排時請開啟測試模式：各畫面會標示「測試模式」，期間產生的抽獎紀錄可以事後清除。彩排結束、清除測試資料後請關閉。'),
     h('div', { class: 'row danger-row' },
       h('button', { class: 'btn danger', id: 'clearBtn', onclick: clearDialog }, '清除抽獎結果'),
       h('button', { class: 'btn', onclick: () => deleteUndrawnDialog(1) }, '刪除第一階段所有未抽出的獎項'),
-      h('button', { class: 'btn', onclick: () => deleteUndrawnDialog(2) }, '刪除第二階段所有未抽出的獎項')),
+      h('button', { class: 'btn', onclick: () => deleteUndrawnDialog(2) }, '刪除第二階段所有未抽出的獎項'),
+      h('button', { class: 'btn', id: 'deletePeopleBtn', onclick: deletePeopleDialog }, '刪除整份名單')),
     h('p', { class: 'hint' }, '以上動作都需要再輸入一次登入密碼，而且無法復原。清除抽獎結果時，名單與獎項本身會保留。'),
   ]);
 }
@@ -274,14 +281,15 @@ function clearDialog() {
   const n2 = data.prizes2.filter((z) => z.status === 'drawn').length;
   const check = (name, label, checked, disabled) => h('label', { class: 'field check' },
     h('input', { type: 'checkbox', name, checked, disabled }), h('span', null, label));
+  const nLog = data.log.filter((l) => l.test).length;
+  // 一律從「都沒勾」開始：第一階段的正式結果可能還在，不能因為順手按確定就被清掉。
   const content = [
-    check('s1', `第一階段結果（已抽出 ${n1} 筆，並回到開場）`, test),
-    check('s2', `第二階段結果（已抽出 ${n2} 筆，離場註記一併清除）`, test),
-    check('checkins', `報到紀錄（${data.checkins.length} 筆）`, test),
-    check('log', `抽獎紀錄（${data.log.length} 筆）`, test, !test),
-    h('p', { class: 'hint' }, test
-      ? '抽獎紀錄是事後查核的依據，只有在測試模式下才能清除。'
-      : '抽獎紀錄是事後查核的依據，只有在測試模式下才能清除。目前不是測試模式，所以這一項不能勾選。'),
+    check('s1', `第一階段結果（已抽出 ${n1} 筆，並回到開場）`, false),
+    check('s2', `第二階段結果（已抽出 ${n2} 筆，離場註記一併清除）`, false),
+    check('checkins', `報到紀錄（${data.checkins.length} 筆）`, false),
+    check('log', `測試期間的抽獎紀錄（${nLog} 筆）`, false, !test),
+    n1 ? h('p', { class: 'hint alert-text' }, `注意：第一階段目前有 ${n1} 筆得獎結果。1/25 正式抽獎之後，請不要勾選第一階段。`) : null,
+    h('p', { class: 'hint' }, '抽獎紀錄只會刪除測試模式期間產生的，正式紀錄一律保留。' + (test ? '' : '要清除測試紀錄，請先開啟測試模式。')),
     field('請再輸入一次登入密碼', passwordField()),
   ];
   return modal({
@@ -307,6 +315,23 @@ function clearDialog() {
     },
   }).then((ok) => {
     if (ok) toast('已清除勾選的項目。', 'ok');
+  });
+}
+
+function deletePeopleDialog() {
+  if (!data.people.length) {
+    toast('名單是空的。');
+    return null;
+  }
+  return modal({
+    title: '刪除整份名單',
+    body: `將刪除名單上全部 ${data.people.length} 位，以及 ${data.checkins.length} 筆報到紀錄。獎項不受影響。\n只有在沒有任何抽獎結果時才能執行。刪除後無法復原，需要重新匯入。`,
+    content: field('請再輸入一次登入密碼', passwordField()),
+    okText: '刪除',
+    danger: true,
+    submit: (form) => withPassword(form, () => deleteAllPeople(data)),
+  }).then((ok) => {
+    if (ok) toast('已刪除整份名單。', 'ok');
   });
 }
 
