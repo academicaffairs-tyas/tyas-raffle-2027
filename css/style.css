@@ -73,8 +73,9 @@ body.stage {
 .stage-center { display: grid; align-content: center; justify-items: center; gap: 2.2vh; text-align: center; min-height: 0; }
 .eyebrow { color: var(--gold); letter-spacing: .28em; font-size: clamp(13px, 1.4vw, 22px); text-transform: uppercase; opacity: .9; }
 .eyebrow b { letter-spacing: .1em; font-weight: 800; }
-.bigname-box { width: 100%; height: 26vh; display: grid; place-items: center; overflow: hidden; }
-.bigname { font-weight: 900; line-height: 1.05; text-shadow: 0 6px 24px #0008; white-space: nowrap; }
+/* 只裁左右、不裁上下：各電腦的字型高低不同，y、g、p 的下緣才不會被切掉 */
+.bigname-box { width: 100%; min-width: 0; height: 26vh; display: grid; place-items: center; overflow: hidden; overflow: clip visible; }
+.bigname { font-weight: 900; line-height: 1.2; text-shadow: 0 6px 24px #0008; white-space: nowrap; }
 .bigname.rolling { color: #ffe9a8; filter: blur(.4px); }
 .subline { font-size: clamp(14px, 1.5vw, 24px); color: #ffe9c9; opacity: .9; min-height: 1.4em; }
 .prize-card {

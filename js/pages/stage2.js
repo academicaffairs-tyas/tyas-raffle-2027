@@ -283,7 +283,7 @@ function fitMany(root, names) {
 function fitBig(el) {
   const box = el.parentElement;
   if (!box || !box.clientWidth || !box.clientHeight) return;
-  fitText(el, Math.max(28, Math.round(Math.min(box.clientHeight * 0.8, window.innerWidth * 0.12))), 28);
+  fitText(el, Math.max(28, Math.round(Math.min(box.clientHeight * 0.78, window.innerWidth * 0.12))), 28);
 }
 
 function fitShown() {

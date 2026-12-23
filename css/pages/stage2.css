@@ -22,8 +22,8 @@
 /* 單一得獎者：固定高度的框，名字不換行，由程式縮放字級塞滿 */
 .winners.single { grid-template-columns: minmax(0, 1fr); }
 .winners.single .winner, .winners.single .s2-slot { grid-template-columns: minmax(0, 1fr); border: 0; background: transparent; }
-.s2-namebox { width: 100%; min-width: 0; height: 22vh; display: grid; place-items: center; overflow: hidden; }
-.s2-namebox > * { white-space: nowrap; overflow-wrap: normal; font-weight: 900; line-height: 1.1; text-shadow: 0 6px 24px #0008; }
+.s2-namebox { width: 100%; min-width: 0; height: 22vh; display: grid; place-items: center; overflow: hidden; overflow: clip visible; }
+.s2-namebox > * { white-space: nowrap; overflow-wrap: normal; font-weight: 900; line-height: 1.2; text-shadow: 0 6px 24px #0008; }
 
 /* 多位得獎者：每列幾位由程式依人數決定（--cols），最後一列置中；
    字級由程式整體縮放（--s），全部放得進畫面，長的英文姓名也不會從單字中間斷開 */

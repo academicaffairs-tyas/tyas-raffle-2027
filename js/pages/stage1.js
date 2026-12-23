@@ -135,7 +135,7 @@ function nameBox(text, size) {
 function fit(name) {
   const box = name.parentElement;
   if (!box || !box.clientHeight) return;
-  fitText(name, Math.max(28, Math.floor(box.clientHeight * 0.82)));
+  fitText(name, Math.max(28, Math.floor(box.clientHeight * 0.78)));
 }
 
 /** 文字大約佔幾個全形字寬（中日韓字算一格，其餘約半格）。 */
