@@ -4,9 +4,9 @@
   "type": "module",
   "scripts": {
     "vendor": "esbuild tools/firebase-entry.js --bundle --format=esm --minify --outfile=js/vendor/firebase.js && esbuild tools/qr-entry.js --bundle --format=esm --minify --outfile=js/vendor/qr.js",
-    "test:unit": "node --test test/unit/",
+    "test:unit": "node --test \"test/unit/*.test.mjs\"",
     "emulators": "firebase emulators:start --only firestore,auth --project demo-raffle",
-    "test:rules": "firebase emulators:exec --only firestore,auth --project demo-raffle \"node --test test/rules/\"",
+    "test:rules": "firebase emulators:exec --only firestore,auth --project demo-raffle \"node --test test/rules/*.test.mjs\"",
     "test:e2e": "firebase emulators:exec --only firestore,auth --project demo-raffle \"node test/e2e/run.mjs\"",
     "serve": "node tools/serve.mjs"
   },

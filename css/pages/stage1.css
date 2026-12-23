@@ -1,0 +1,42 @@
+/* 第一階段接龍畫面專用。共用樣式在 css/style.css，這裡只放這一頁才需要的微調。 */
+
+/* 開場標語與「恭喜」畫面的姓名比輪到時小，留空間給獎項卡。 */
+.bigname-box.s1-mid { height: 17vh; }
+.bigname-box.s1-small { height: 11vh; }
+.bigname-box.s1-mid .bigname { color: var(--gold); }
+
+/* 動畫期間按鈕先藏起來但保留位置，結果揭曉時版面才不會跳動。 */
+.s1-hidden { visibility: hidden; }
+
+/* 獎項名稱滾動時長短不一，固定最小高度避免卡片忽大忽小。 */
+.prize-card .p-zh { overflow-wrap: anywhere; min-height: 1.15em; text-wrap: balance; }
+/* 名稱較長的獎項縮小字級（由 stage1.js 依字數加上）。 */
+.prize-card .p-zh.s1-long { font-size: clamp(22px, 3.4vw, 56px); }
+.prize-card .p-zh.s1-xlong { font-size: clamp(18px, 2.6vw, 42px); }
+.prize-card .p-en { min-height: 1.3em; overflow-wrap: anywhere; }
+
+.s1-en { letter-spacing: .08em; }
+.s1-hint { color: #ffe0b0; font-size: clamp(13px, 1.2vw, 18px); max-width: 46em; line-height: 1.5; }
+
+/* 剛揭曉後的短暫冷卻：按鈕維持金色但變淡，避免連按時誤觸下一步。 */
+.cta.s1-cool:disabled {
+  background: linear-gradient(#ffe58a, var(--gold-deep)); color: var(--red-800);
+  box-shadow: 0 8px 0 #9a6a10, 0 18px 30px #0007; transform: none; opacity: .55; cursor: wait;
+}
+a.cta { text-decoration: none; }
+
+/* 結束畫面 */
+.s1-finale {
+  color: var(--gold); font-weight: 900; font-size: clamp(30px, 5vw, 84px); line-height: 1.12;
+  text-shadow: 0 6px 24px #0008; letter-spacing: .04em;
+}
+
+/* 空白狀態 */
+.s1-empty { display: grid; gap: 1.8vh; justify-items: center; max-width: 760px; }
+.s1-empty .s1-empty-title { font-size: clamp(22px, 2.6vw, 40px); font-weight: 900; color: var(--gold); line-height: 1.25; }
+.s1-empty .s1-empty-body { font-size: clamp(14px, 1.4vw, 22px); color: #ffe9c9; line-height: 1.6; }
+
+/* 頁尾操作區 */
+.stage-foot .s1-conn { display: inline-flex; align-items: center; gap: 6px; }
+.stage-foot a.btn { text-decoration: none; }
+.side-head small { font-weight: 600; opacity: .75; font-size: .7em; letter-spacing: .08em; margin-left: 6px; }

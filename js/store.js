@@ -81,6 +81,15 @@ export const watchPrizes = (stage, cb, e) => watchCol(prizeCol(stage), cb, e);
 export const watchCheckins = (cb, e) => watchCol('checkins', cb, e);
 export const watchLog = (cb, e) => watchCol('log', cb, e);
 
+/**
+ * 連線狀態：cb(true) 表示目前拿到的是伺服器的即時資料，cb(false) 表示正在用本機快取（斷線中）。
+ * 比 navigator.onLine 可靠：Wi-Fi 連著但連不到 Firestore 時也會變成 false。
+ */
+export function watchConnection(cb) {
+  return fb.onSnapshot(ref('config', 'public'), { includeMetadataChanges: true },
+    (s) => cb(!s.metadata.fromCache), () => cb(false));
+}
+
 export function normState(d) {
   const s = d || {};
   return {
@@ -154,7 +163,8 @@ export async function s1PickPrize(pending, remainingAfter, proxy) {
     const z = zSnap.data();
     const p = pSnap.data();
     if (!z || z.status !== 'pending' || z.winnerId) throw new AppError('獎項剛剛有變動，請再按一次');
-    if (!p || p.s1PrizeId) throw new AppError('這位已經抽過獎了');
+    if (!p) throw new AppError('這位已經不在名單上，請用「復原上一步」後重抽');
+    if (p.s1PrizeId) throw new AppError('這位已經抽過獎了');
     person = { id: s1.currentId, name: p.name };
     const drawnSeq = s1.history.filter((h) => h.t === 'prize').length + 1;
     tx.update(ref('prizes1', pick.id), {
@@ -208,6 +218,7 @@ export async function s1Undo() {
       stage: 1, action: 'UNDO', personId: last.id, personName: last.name, prizeId: last.prizeId || null,
     });
   });
+  return true;
 }
 
 // ---------- 第二階段：尾牙 ----------
@@ -261,13 +272,17 @@ export async function s2Draw(prizes, pool, drawnBy) {
   return results;
 }
 
-/** 得獎者不在場：作廢這一筆、該員標記為離場、獎項回到待抽。 */
-export async function s2Void(prizeId) {
+/**
+ * 得獎者不在場：作廢這一筆、該員標記為離場、獎項回到待抽。
+ * expectedWinnerId：畫面上看到的得獎者；若期間已被別台裝置作廢重抽，就不會誤傷新的得獎者。
+ */
+export async function s2Void(prizeId, expectedWinnerId) {
   await fb.runTransaction(db, async (tx) => {
     const state = await txState(tx);
     const zSnap = await tx.get(ref('prizes2', prizeId));
     const z = zSnap.data();
     if (!z || z.status !== 'drawn' || !z.winnerId) throw new AppError('這個獎項目前沒有得獎者');
+    if (expectedWinnerId && z.winnerId !== expectedWinnerId) throw new AppError('這一筆剛剛已經變更，請看畫面後再操作');
     tx.update(ref('prizes2', prizeId), {
       status: 'pending', winnerId: null, winnerName: null, winnerTable: null, drawnAt: null, drawnSeq: null,
     });
@@ -278,6 +293,7 @@ export async function s2Void(prizeId) {
       prizeId, prize: prizeText(z),
     });
   });
+  return true;
 }
 
 /** 復原第二階段最近一次抽獎（誤觸用）。得獎者回到可抽名單。 */
@@ -304,6 +320,7 @@ export async function s2Undo() {
     });
     tx.set(stateRef(), { seq: state.seq + 1, s2: { ...state.s2, history } }, { merge: true });
   });
+  return true;
 }
 
 // ---------- 獎項管理 ----------
@@ -348,8 +365,15 @@ export async function importPrizes(stage, existing, rows, position) {
   let added = 0;
   let skipped = 0;
   const writes = [];
+  // 內容相同的列先合併、數量相加，否則它們會算出同一組 ID，第二列會被當成重複而略過。
+  const merged = new Map();
   for (const r of rows) {
-    const key = shortHash([stage, r.sponsor, r.nameZh, r.nameEn, r.amount].join('|'));
+    const k = [r.sponsor || '', r.nameZh, r.nameEn || '', r.amount || 0].join('|');
+    if (merged.has(k)) merged.get(k).qty += r.qty;
+    else merged.set(k, { ...r });
+  }
+  for (const r of merged.values()) {
+    const key = shortHash([stage, r.sponsor || '', r.nameZh, r.nameEn || '', r.amount || 0].join('|'));
     for (let j = 0; j < r.qty; j++) {
       const id = `imp_${key}_${j}`;
       if (have.has(id)) { skipped++; continue; }
@@ -472,9 +496,17 @@ export async function savePerson(existing, id, data) {
     data = { left: false, s1PrizeId: null, s2PrizeId: null, ...data };
   }
   batch.set(ref('people', id), data, { merge: true });
-  const merged = { ...(existing.find((p) => p.id === id) || {}), ...data };
+  const old = existing.find((p) => p.id === id) || {};
+  const merged = { ...old, ...data };
   if (merged.party) batch.set(ref('guests', id), guestDoc(merged));
   else batch.delete(ref('guests', id));
+  // 改名或換桌時，同步更新已得獎項上的姓名與桌號，簽收表與側欄才不會顯示舊資料。
+  const renamed = old.name !== undefined && merged.name !== old.name;
+  const retabled = old.table !== undefined && (merged.table || '') !== (old.table || '');
+  if (renamed && old.s1PrizeId) batch.update(ref('prizes1', old.s1PrizeId), { winnerName: merged.name });
+  if ((renamed || retabled) && old.s2PrizeId) {
+    batch.update(ref('prizes2', old.s2PrizeId), { winnerName: merged.name, winnerTable: merged.table || '' });
+  }
   await batch.commit();
   return id;
 }
@@ -509,7 +541,9 @@ export async function undoCheckin(checkins, pid) {
 export async function selfCheckin(code, pid) {
   const r = ref('checkins', checkinDocId(code, pid));
   try {
-    if ((await fb.getDoc(r)).exists()) return 'already';
+    // 只有伺服器確認存在才算已報到；本機快取裡排隊中的寫入不算。
+    const s = await fb.getDoc(r);
+    if (s.exists() && !s.metadata.hasPendingWrites && !s.metadata.fromCache) return 'already';
   } catch { /* 讀不到就直接嘗試寫入 */ }
   try {
     await fb.setDoc(r, { pid, at: now(), by: 'self' });
@@ -519,6 +553,17 @@ export async function selfCheckin(code, pid) {
       throw new AppError('報到未成功：報到尚未開放，或這個 QR Code 已失效。請洽報到桌。');
     }
     throw e;
+  }
+}
+
+/** 向伺服器確認某人是否仍有報到紀錄（自助報到頁重新開啟時用）。讀不到時回傳 null。 */
+export async function hasCheckin(code, pid) {
+  try {
+    const s = await fb.getDoc(ref('checkins', checkinDocId(code, pid)));
+    if (s.metadata.fromCache) return null;
+    return s.exists();
+  } catch {
+    return null;
   }
 }
 

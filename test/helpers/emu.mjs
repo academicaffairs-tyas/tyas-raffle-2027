@@ -31,6 +31,16 @@ export async function clearAll() {
   await fetch(`http://127.0.0.1:9099/emulator/v1/projects/${PROJECT}/accounts`, { method: 'DELETE' });
 }
 
+/** 只清空 Firestore，保留 Auth 帳號。 */
+export async function clearFirestore() {
+  await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
+}
+
+/** 略過規則刪除一份文件。 */
+export async function ownerDelete(path) {
+  await fetch(`${FS}/${path}`, { method: 'DELETE', headers: OWNER });
+}
+
 /** 略過規則寫入一份文件，例如 ownerSet('people/p001', {...})。 */
 export async function ownerSet(path, data) {
   const r = await fetch(`${FS}/${path}`, { method: 'PATCH', headers: OWNER, body: JSON.stringify({ fields: enc(data).mapValue.fields }) });

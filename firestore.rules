@@ -54,6 +54,8 @@ service cloud.firestore {
         && request.resource.data.pid is string
         && request.resource.data.by == 'self'
         && request.resource.data.at == request.time
+        && secretConfig().checkinCode is string
+        && secretConfig().checkinCode.size() >= 4
         && docId == secretConfig().checkinCode + '_' + request.resource.data.pid
         && exists(/databases/$(database)/documents/guests/$(request.resource.data.pid))
       );

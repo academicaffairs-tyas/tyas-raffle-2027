@@ -1,0 +1,74 @@
+/* 後台專用的補充樣式（共用樣式在 css/style.css） */
+
+/* 分頁列貼在標題列下方；標題列不換行，高度才會固定 */
+.panel-head { flex-wrap: nowrap; }
+.panel-head h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tab { min-height: 44px; }
+
+/* 格線子項目預設不會縮到比內容窄，寬表格會把整頁撐出水平捲軸；改成讓表格自己在框內捲動 */
+.page > *, .grid2 > * { min-width: 0; }
+
+.card h2.sub { margin-top: 18px; }
+.card .form-title, .stat-title { font-size: 13px; color: var(--muted); font-weight: 700; margin: 14px 0 8px; }
+.card .form-title:first-of-type, .stat-title:first-child { margin-top: 0; }
+.row > .btn { flex: 0 0 auto; }
+.row .field.narrow { flex: 0 1 120px; }
+.field.narrow input { max-width: 160px; }
+.row.mid { align-items: center; }
+.links a.btn { color: var(--ink); }
+/* 統計格固定寬度往左排，只有一格時不會被拉成整列 */
+#stats .stats { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.toolbar { margin-bottom: 10px; }
+.counts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.toolbar .counts { margin-bottom: 0; flex: 1 1 auto; }
+.hint.total { font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.hint.alert-text { color: #9b1c1c; }
+.danger-row { margin-top: 14px; }
+
+/* 長表格：限制高度並讓標題列固定，往下捲時仍看得到欄位名稱 */
+.table-wrap.tall { max-height: 72vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.table-wrap.tall table.t th { z-index: 1; box-shadow: 0 1px 0 var(--line); }
+table.t td.empty { text-align: center; white-space: normal; }
+table.t td.name { font-weight: 700; }
+/* 名單在窄螢幕要左右捲動，姓名欄固定在左邊才知道勾的是誰 */
+#peopleTable td.name, #peopleTable th:first-child { position: sticky; left: 0; background: #fff; z-index: 1; }
+#peopleTable th:first-child { z-index: 2; }
+table.t td.name .badge { margin-left: 6px; }
+table.t td.prize { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+table.t td.acts { text-align: right; }
+table.t td.acts .btn + .btn { margin-left: 4px; }
+table.t td .note { color: var(--muted); font-size: 12px; }
+table.t td .badge + .note { margin-left: 6px; }
+table.t tr.total td { font-weight: 800; border-top: 2px solid var(--line); border-bottom: 0; }
+/* 手指點選的範圍比方框本身大一點 */
+table.t input[type=checkbox] { width: 22px; height: 22px; margin: 2px 4px; vertical-align: middle; }
+table.t input[type=checkbox]:disabled { opacity: .45; }
+.field.check input[type=checkbox] { width: 20px; height: 20px; flex: 0 0 auto; accent-color: var(--red-600); }
+
+/* 報到 QR */
+.qr { margin-top: 12px; align-items: flex-start; }
+.qr-code { flex: 0 0 auto; line-height: 0; }
+.qr-side { flex: 1 1 220px; min-width: 0; display: grid; gap: 6px; }
+.qr-side .k { font-size: 12px; color: var(--muted); }
+.qr-side .code { font-size: 22px; font-weight: 800; letter-spacing: .12em; }
+.qr-side .row { margin-top: 6px; }
+
+/* 第二階段三個區塊：寬螢幕時待抽在左，保留與已抽出在右 */
+.zones { display: grid; gap: 12px; }
+.zone-col { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.zone { min-width: 0; }
+.zone + .zone { margin-top: 12px; }
+.zone-col .zone + .zone { margin-top: 0; }
+.zone h3 { flex-wrap: wrap; min-height: 30px; }
+.zone h3 .spacer { flex: 1; }
+.pitem { flex-wrap: wrap; }
+.pitem .pt { flex: 1 1 160px; }
+.pitem .idx { flex: 0 0 auto; min-width: 1.8em; text-align: right; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.pitem .btn.small { min-height: 34px; }
+@media (min-width: 1100px) {
+  .zones { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+}
+@media (max-width: 640px) {
+  .page { padding: 12px; }
+  .pitem .acts { flex: 1 1 100%; justify-content: flex-start; }
+}

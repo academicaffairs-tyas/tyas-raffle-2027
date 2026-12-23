@@ -50,13 +50,20 @@ export function toast(msg, kind = 'info', ms = 4000) {
 export async function run(btn, fn) {
   if (btn && btn.disabled) return undefined;
   if (btn) btn.disabled = true;
+  // 離線時 Firestore 的一般寫入不會失敗，只會一直排隊；超過 8 秒就明講，避免畫面看起來卡住。
+  const slow = setTimeout(() => {
+    toast('這個動作還沒有送達伺服器（網路不穩）。連線恢復後會自動送出，請先確認網路。', 'error');
+  }, 8000);
   try {
     return await fn();
   } catch (e) {
-    console.error(e);
+    // 預期內的衝突（例如兩台同時按）只記警告，真正的錯誤才記 error。
+    if (e instanceof AppError) console.warn(e.message);
+    else console.error(e);
     toast(errText(e), 'error');
     return undefined;
   } finally {
+    clearTimeout(slow);
     if (btn) btn.disabled = false;
   }
 }
@@ -112,8 +119,8 @@ export function dialog({ title, body, fields = [], okText = '確定', cancelText
   });
 }
 
-export async function confirmBox(title, body, okText = '確定', danger = false) {
-  return (await dialog({ title, body, okText, danger })) !== null;
+export async function confirmBox(title, body, okText = '確定', danger = false, cancelText = '取消') {
+  return (await dialog({ title, body, okText, danger, cancelText })) !== null;
 }
 
 /**
@@ -179,9 +186,11 @@ export function logoutButton() {
 
 /** 讓文字剛好塞進容器：從 max 往下縮到不溢出為止。 */
 export function fitText(el, max, min = 24) {
+  const box = el.parentElement;
+  // 尚未排版（隱藏或未掛上畫面）時量不到寬高，硬縮只會縮到最小，直接略過。
+  if (!box || !box.clientWidth || !box.clientHeight) return;
   let size = max;
   el.style.fontSize = size + 'px';
-  const box = el.parentElement;
   while (size > min && (el.scrollWidth > box.clientWidth || el.scrollHeight > box.clientHeight)) {
     size -= Math.max(2, Math.round(size * 0.06));
     el.style.fontSize = size + 'px';

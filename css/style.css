@@ -81,7 +81,7 @@ body.stage {
   box-shadow: 0 0 40px #ffd75e26, inset 0 0 30px #0004; width: min(100%, 980px);
 }
 .prize-card .sponsor { color: #ffe9a8; font-size: clamp(14px, 1.6vw, 26px); letter-spacing: .08em; min-height: 1.3em; }
-.prize-card .p-zh { color: var(--gold); font-weight: 900; font-size: clamp(28px, 4.6vw, 76px); line-height: 1.15; }
+.prize-card .p-zh { color: var(--gold); font-weight: 900; font-size: clamp(28px, 4.6vw, 76px); line-height: 1.15; text-wrap: balance; }
 .prize-card .p-en { color: #fff; opacity: .85; font-size: clamp(14px, 1.8vw, 30px); margin-top: .4vh; }
 .prize-card.rolling .p-zh { color: #ffe9a8; }
 .cta {
@@ -100,6 +100,8 @@ body.stage {
 .stage-foot { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #ffe9c9cc; flex-wrap: wrap; }
 .stage-foot .btn { background: #ffffff14; border-color: #ffffff30; color: #fff; }
 .stage-foot .btn:hover { background: #ffffff26; }
+.stage-foot a.btn { text-decoration: none; }
+body.stage .toasts { bottom: 76px; }
 .stage-foot .spacer { flex: 1; }
 .warn-chip { background: #ffb34733; border: 1px solid #ffb347; color: #ffe0b0; padding: 4px 10px; border-radius: 999px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: #e24a4a; display: inline-block; }
@@ -119,7 +121,7 @@ body.stage {
 .winners { display: grid; gap: 1.6vh 2vw; justify-content: center; width: 100%; }
 .winners.many { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); max-width: 1200px; }
 .winner { background: #00000040; border: 1px solid #ffd75e80; border-radius: 16px; padding: 1.6vh 1.4vw; display: grid; gap: .6vh; justify-items: center; min-width: 0; }
-.winner .w-name { font-weight: 900; font-size: clamp(26px, 3.4vw, 60px); line-height: 1.1; overflow-wrap: anywhere; }
+.winner .w-name { font-weight: 900; font-size: clamp(26px, 3.4vw, 60px); line-height: 1.1; overflow-wrap: break-word; max-width: 100%; }
 .winners.single .winner { border: 0; background: transparent; }
 .winners.single .w-name { font-size: clamp(44px, 7.5vw, 130px); }
 .winner .w-table { color: var(--gold); font-weight: 800; font-size: clamp(16px, 1.8vw, 30px); letter-spacing: .1em; }
@@ -149,6 +151,7 @@ canvas.confetti { position: fixed; inset: 0; pointer-events: none; z-index: 50; 
 .tab { border: 0; background: none; padding: 10px 14px; cursor: pointer; font-weight: 700; color: var(--muted); border-bottom: 3px solid transparent; white-space: nowrap; }
 .tab.on { color: var(--red-600); border-bottom-color: var(--red-600); }
 .page { padding: 18px; max-width: 1280px; margin: 0 auto; display: grid; gap: 16px; }
+.page > *, .grid2 > * { min-width: 0; }
 .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
 .card h2 { font-size: 16px; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .card h2 .spacer { flex: 1; }

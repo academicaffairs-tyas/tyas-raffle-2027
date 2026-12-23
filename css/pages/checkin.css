@@ -1,0 +1,56 @@
+/* 報到頁專用樣式（自助報到 index.html 與報到桌 desk.html），補充 style.css 的 .ck-* */
+
+/* ---------- 自助報到（手機優先，最窄 360px） ---------- */
+.ck-title .zh:empty, .ck-title .en:empty { display: none; }
+.ck-head { text-align: center; margin: 0 0 12px; }
+.ck-head .zh { font-size: 17px; font-weight: 800; color: var(--red-600); }
+.ck-head .en { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.ck-en { display: block; font-size: .8em; font-weight: 600; opacity: .8; margin-top: 2px; }
+.ck-search { color: var(--ink); background: #fff; -webkit-appearance: none; appearance: none; min-height: 54px; }
+.ck-search:focus { border-color: var(--gold-deep); outline: 3px solid #f0b42955; outline-offset: 1px; }
+.ck-hint { color: var(--muted); font-size: 14px; line-height: 1.55; margin: 12px 2px 0; text-align: center; }
+.ck-hint:empty { display: none; }
+.ck-list:empty { display: none; }
+.ck-list { -webkit-overflow-scrolling: touch; }
+.ck-name { width: 100%; min-height: 56px; color: var(--ink); -webkit-tap-highlight-color: transparent; }
+.ck-name:active { background: #fff3d6; }
+.ck-name > span { min-width: 0; overflow-wrap: anywhere; }
+.ck-name small { flex: none; text-align: right; }
+.ck-msg .zh { font-size: 20px; font-weight: 800; overflow-wrap: anywhere; }
+.ck-msg .en { font-size: 15px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
+.ck-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
+.ck-actions.one { grid-template-columns: 1fr; }
+.ck-btn { min-height: 58px; font-size: 18px; border-radius: 14px; padding: 9px 12px; }
+.ck-btn small { display: block; font-size: 12px; font-weight: 600; opacity: .85; letter-spacing: .04em; margin-top: 2px; }
+.ck-result .who { overflow-wrap: anywhere; line-height: 1.25; }
+.ck-result .status { color: var(--ok); font-weight: 800; font-size: 18px; margin-top: 8px; }
+.ck-result .table { overflow-wrap: anywhere; margin-top: 4px; }
+.ck-result .table.long { font-size: 46px; line-height: 1.15; }
+.ck-result .party .ck-en { opacity: 1; }
+.ck-others { margin-top: 18px; padding-top: 12px; border-top: 1px dashed #e0d4b4; font-size: 14px; color: var(--muted); line-height: 1.6; }
+.ck-others b { color: var(--ink); }
+
+/* ---------- 報到桌（iPad 或筆電） ---------- */
+.desk-event { font-size: 13px; font-weight: 600; opacity: .85; margin-left: 10px; }
+.desk-counts { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.desk-filter { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.desk-filter .btn { min-height: 44px; font-variant-numeric: tabular-nums; }
+.desk-filter .btn.on { background: var(--red-600); border-color: var(--red-600); color: #fff; }
+.desk-notice { background: #fdecc8; color: #6b4a08; border: 1px solid #e6b566; border-radius: 10px; padding: 10px 12px; font-size: 14px; line-height: 1.55; margin-top: 12px; }
+.desk-notice a { color: inherit; font-weight: 700; }
+.desk-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; margin-top: 12px; }
+.desk-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 64px; padding: 9px 12px; text-align: left; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); }
+button.desk-row { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button.desk-row:hover { background: #fff8e6; border-color: #e6cf94; }
+button.desk-row:active { background: #fff0c9; }
+button.desk-row:disabled { opacity: .6; cursor: progress; }
+.desk-row.done { background: #e9f7ee; border-color: #9bd3b0; }
+.desk-row.pending { opacity: .7; }
+.desk-who { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.desk-who .n { font-weight: 800; font-size: 17px; overflow-wrap: anywhere; }
+.desk-who .s { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.desk-table { flex: none; min-width: 2.4em; text-align: center; font-weight: 900; font-size: 22px; color: var(--red-600); line-height: 1.1; overflow-wrap: anywhere; max-width: 5em; }
+.desk-table small { display: block; font-size: 11px; font-weight: 600; color: var(--muted); }
+.desk-side { flex: none; display: flex; align-items: center; gap: 6px; }
+.desk-side .btn { min-height: 38px; }
+.desk-empty { grid-column: 1 / -1; }

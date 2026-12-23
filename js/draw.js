@@ -2,7 +2,9 @@
 
 /** 0 <= 回傳值 < n 的均勻整數，使用 crypto 並以拒絕取樣避免偏差。 */
 export function randInt(n) {
-  if (!Number.isInteger(n) || n <= 0) throw new Error('randInt: n must be a positive integer');
+  if (!Number.isInteger(n) || n <= 0 || n > 0x100000000) {
+    throw new Error('randInt: n must be a positive integer no larger than 2^32');
+  }
   const limit = Math.floor(0x100000000 / n) * n;
   const buf = new Uint32Array(1);
   let x;
@@ -21,7 +23,7 @@ export function pickOne(list) {
 /** 不重複地抽出 n 個（Fisher-Yates 前 n 步）。 */
 export function pickMany(list, n) {
   const a = list.slice();
-  const k = Math.min(n, a.length);
+  const k = Math.max(0, Math.min(Math.floor(n) || 0, a.length));
   for (let i = 0; i < k; i++) {
     const j = i + randInt(a.length - i);
     [a[i], a[j]] = [a[j], a[i]];
@@ -118,7 +120,8 @@ export function truthy(v, fallback = false) {
 export function parseTable(text) {
   const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n').filter((l) => l.trim() !== '');
   if (!lines.length) return [];
-  const sep = lines.some((l) => l.includes('\t')) ? '\t' : ',';
+  // 沒有 Tab 時，只有標題列本身含逗號才當成 CSV；單欄貼上的「Smith, John」不會被切開。
+  const sep = lines.some((l) => l.includes('\t')) ? '\t' : lines[0].includes(',') ? ',' : '\t';
   return lines.map((l) => l.split(sep).map((c) => c.trim()));
 }
 
@@ -194,6 +197,7 @@ export function mapPrizeRows(table) {
     const amount = Number(String(get(r, 'amount') || '').replace(/[^0-9.]/g, '')) || 0;
     let nameZh = (get(r, 'nameZh') || '').trim();
     let nameEn = (get(r, 'nameEn') || '').trim();
+    if (!nameZh && nameEn) nameZh = nameEn; // 只有英文名稱的獎項也要收
     if (!nameZh && !amount) return;
     if (!nameZh) ({ nameZh, nameEn } = cashNames(amount));
     const qty = idx.qty >= 0 ? Number(get(r, 'qty')) : 1;
@@ -202,7 +206,7 @@ export function mapPrizeRows(table) {
       return;
     }
     rows.push({
-      sponsor: (get(r, 'sponsor') || '').replace(/^\[|\]$/g, '').trim(),
+      sponsor: (get(r, 'sponsor') || '').trim().replace(/^\[(.*)\]$/, '$1').trim(),
       nameZh,
       nameEn,
       amount,
@@ -229,7 +233,7 @@ export function shortHash(str) {
 export function toCSV(rows) {
   const esc = (v) => {
     const s = v === null || v === undefined ? '' : String(v);
-    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
   return rows.map((r) => r.map(esc).join(',')).join('\r\n');
 }
