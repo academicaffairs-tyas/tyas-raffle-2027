@@ -1,0 +1,69 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 管理員 = 已登入，且 Firebase 主控台的 admins 集合裡有他的 UID。
+    function isAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function publicConfig() {
+      return get(/databases/$(database)/documents/config/public).data;
+    }
+    function secretConfig() {
+      return get(/databases/$(database)/documents/config/secret).data;
+    }
+    function stateConfig() {
+      return get(/databases/$(database)/documents/config/state).data;
+    }
+
+    // 只能在 Firebase 主控台編輯。登入者只能確認自己是不是管理員。
+    match /admins/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    // 活動名稱、主題、報到是否開放：所有人可讀。
+    match /config/public {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    // 其餘設定（報到碼、抽獎狀態）：僅管理員。
+    match /config/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    // 自助報到頁用的公開名單：只有姓名、桌號、同行人數。
+    match /guests/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /people/{id}  { allow read, write: if isAdmin(); }
+    match /prizes1/{id} { allow read, write: if isAdmin(); }
+    match /prizes2/{id} { allow read, write: if isAdmin(); }
+
+    // 報到紀錄。文件 ID 必須是「報到碼_名單ID」，所以沒有 QR 上的報到碼就無法報到。
+    match /checkins/{docId} {
+      allow get: if true;
+      allow list, update, delete: if isAdmin();
+      allow create: if isAdmin() || (
+        publicConfig().checkinOpen == true
+        && request.resource.data.keys().hasOnly(['pid', 'at', 'by'])
+        && request.resource.data.keys().hasAll(['pid', 'at', 'by'])
+        && request.resource.data.pid is string
+        && request.resource.data.by == 'self'
+        && request.resource.data.at == request.time
+        && docId == secretConfig().checkinCode + '_' + request.resource.data.pid
+        && exists(/databases/$(database)/documents/guests/$(request.resource.data.pid))
+      );
+    }
+
+    // 抽獎紀錄：只能新增，不能修改；只有測試模式下才能刪除。
+    match /log/{id} {
+      allow read, create: if isAdmin();
+      allow update: if false;
+      allow delete: if isAdmin() && stateConfig().testMode == true;
+    }
+  }
+}

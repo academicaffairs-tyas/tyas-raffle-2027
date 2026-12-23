@@ -1,0 +1,5 @@
+node_modules/
+*.log
+test/e2e/shots/
+.firebase/
+firestore-debug.log
